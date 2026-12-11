@@ -1,0 +1,49 @@
+# MediaMTX Relay Configuration for Go-Detector (TP-Link VIGI C440 / standard RTSP)
+# Pulls each IP camera RTSP stream once over TCP and fans out to:
+#   - backend-detector via local RTSP (:8554)
+#   - frontend dashboard via WebRTC (:8889)
+#
+# Copy to mediamtx.local.yml (gitignored) when putting real CCTV credentials.
+# Never commit real CCTV passwords to version control.
+
+logLevel: info
+logDestinations: [stdout]
+
+# RTSP server consumed by backend-detector (single pull per IP camera).
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+# WebRTC server consumed by frontend live monitoring dashboard.
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigins: ['*']
+
+# Disable unused protocols to keep memory and attack surface minimal.
+rtmp: no
+hls: no
+srt: no
+
+pathDefaults:
+  rtspTransport: tcp
+  sourceOnDemand: no
+
+paths:
+  # TP-Link VIGI Main Stream uses /stream1 (Sub-Stream: /stream2)
+  cam-gate-north-r4:
+    source: rtsp://CCTV_USER:CCTV_PASS@192.168.0.60:554/stream1
+
+  cam-gate-north-moto:
+    source: rtsp://CCTV_USER:CCTV_PASS@192.168.0.61:554/stream1
+
+  cam-gate-south-r4:
+    source: rtsp://CCTV_USER:CCTV_PASS@192.168.0.62:554/stream1
+
+  cam-gate-south-moto:
+    source: rtsp://CCTV_USER:CCTV_PASS@192.168.0.63:554/stream1
+
+  cam-gate-east-r4:
+    source: rtsp://CCTV_USER:CCTV_PASS@192.168.0.64:554/stream1
+
+  cam-gate-west-moto:
+    source: rtsp://CCTV_USER:CCTV_PASS@192.168.0.65:554/stream1

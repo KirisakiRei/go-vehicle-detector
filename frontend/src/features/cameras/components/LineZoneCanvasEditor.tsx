@@ -1,0 +1,758 @@
+import { ArrowLeftRight, Radio, RotateCcw, Upload } from "lucide-react";
+import { useRef, useState, type ChangeEvent, type PointerEvent } from "react";
+import { Button } from "../../../components/ui/Button";
+import { cn } from "../../../lib/cn";
+import { pixelToNormalized, resolveDirectionMode } from "../../../lib/geometry";
+import type { CountingZone, NormalizedPoint } from "../../../types/domain";
+import { LiveStreamPlayer, type StreamState } from "./LiveStreamPlayer";
+
+type DragHandle =
+  | { kind: "entry"; index: 0 | 1 }
+  | { kind: "exit"; index: 0 | 1 }
+  | { kind: "roi"; index: number };
+
+interface LineZoneCanvasEditorProps {
+  webrtcUrl: string;
+  roiPolygon: NormalizedPoint[];
+  countingZone: CountingZone;
+  onChangeRoi: (next: NormalizedPoint[]) => void;
+  onChangeZone: (next: CountingZone) => void;
+}
+
+const SVG_W = 1600;
+const SVG_H = 900;
+
+const DEFAULT_ROI: NormalizedPoint[] = [
+  { x: 0.12, y: 0.2 },
+  { x: 0.88, y: 0.2 },
+  { x: 0.95, y: 0.95 },
+  { x: 0.05, y: 0.95 },
+];
+
+interface SvgPoint {
+  x: number;
+  y: number;
+}
+
+function toSvg(pt: NormalizedPoint): SvgPoint {
+  return { x: pt.x * SVG_W, y: pt.y * SVG_H };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function isSameHandle(a: DragHandle | null, b: DragHandle): boolean {
+  if (!a || a.kind !== b.kind) {
+    return false;
+  }
+  return a.index === b.index;
+}
+
+function buildArrowGeometry(from: SvgPoint, to: SvgPoint, lateralOffset: number) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) {
+    return {
+      start: from,
+      end: to,
+      mid: from,
+    };
+  }
+  const ux = dx / len;
+  const uy = dy / len;
+  // Perpendicular normal so bidirectional arrows stay cleanly side-by-side at any line angle.
+  const nx = -uy * lateralOffset;
+  const ny = ux * lateralOffset;
+  const inset = Math.min(26, len * 0.16);
+  const start = { x: from.x + ux * inset + nx, y: from.y + uy * inset + ny };
+  const end = { x: to.x - ux * inset + nx, y: to.y - uy * inset + ny };
+  return {
+    start,
+    end,
+    mid: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+  };
+}
+
+function buildCorridorPolygonPoints(e0: SvgPoint, e1: SvgPoint, x0: SvgPoint, x1: SvgPoint): string {
+  const dot = (e1.x - e0.x) * (x1.x - x0.x) + (e1.y - e0.y) * (x1.y - x0.y);
+  const ordered = dot >= 0 ? [e0, e1, x1, x0] : [e0, e1, x0, x1];
+  return ordered.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
+}
+
+function pickLineBadgePosition(a: SvgPoint, b: SvgPoint): SvgPoint {
+  const top = a.y <= b.y ? a : b;
+  return {
+    x: clamp(top.x, 58, SVG_W - 58),
+    y: clamp(top.y - 30, 24, SVG_H - 24),
+  };
+}
+
+export function LineZoneCanvasEditor({
+  webrtcUrl,
+  roiPolygon,
+  countingZone,
+  onChangeRoi,
+  onChangeZone,
+}: LineZoneCanvasEditorProps) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [activeHandle, setActiveHandle] = useState<DragHandle | null>(null);
+  const [hoveredHandle, setHoveredHandle] = useState<DragHandle | null>(null);
+  const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
+  const [streamState, setStreamState] = useState<StreamState>("idle");
+
+  function handleUploadReference(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setReferenceImageUrl((prev) => {
+      if (prev) {
+        URL.revokeObjectURL(prev);
+      }
+      return objectUrl;
+    });
+  }
+
+  function handleClearSnapshot() {
+    setReferenceImageUrl((prev) => {
+      if (prev) {
+        URL.revokeObjectURL(prev);
+      }
+      return null;
+    });
+  }
+
+  function handlePointerDown(handle: DragHandle, event: PointerEvent<SVGGElement>) {
+    if (activeHandle) {
+      return;
+    }
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setActiveHandle(handle);
+  }
+
+  function handlePointerMove(event: PointerEvent<SVGSVGElement>) {
+    if (!activeHandle) {
+      return;
+    }
+    const svg = svgRef.current;
+    if (!svg) {
+      return;
+    }
+    const bounds = svg.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) {
+      return;
+    }
+
+    const nextPoint = pixelToNormalized(
+      event.clientX - bounds.left,
+      event.clientY - bounds.top,
+      bounds.width,
+      bounds.height,
+    );
+
+    if (activeHandle.kind === "entry") {
+      const nextEntry: [NormalizedPoint, NormalizedPoint] = [
+        countingZone.entry_line[0],
+        countingZone.entry_line[1],
+      ];
+      nextEntry[activeHandle.index] = nextPoint;
+      onChangeZone({ ...countingZone, entry_line: nextEntry });
+      return;
+    }
+
+    if (activeHandle.kind === "exit") {
+      const nextExit: [NormalizedPoint, NormalizedPoint] = [
+        countingZone.exit_line[0],
+        countingZone.exit_line[1],
+      ];
+      nextExit[activeHandle.index] = nextPoint;
+      onChangeZone({ ...countingZone, exit_line: nextExit });
+      return;
+    }
+
+    const nextRoi = roiPolygon.map((pt, idx) => (idx === activeHandle.index ? nextPoint : pt));
+    onChangeRoi(nextRoi);
+  }
+
+  function handlePointerUp() {
+    setActiveHandle(null);
+  }
+
+  function toggleDirection() {
+    onChangeZone({
+      ...countingZone,
+      in_direction:
+        countingZone.in_direction === "entry_to_exit" ? "exit_to_entry" : "entry_to_exit",
+    });
+  }
+
+  const [e0, e1] = countingZone.entry_line;
+  const [x0, x1] = countingZone.exit_line;
+  const se0 = toSvg(e0);
+  const se1 = toSvg(e1);
+  const sx0 = toSvg(x0);
+  const sx1 = toSvg(x1);
+
+  const entryMid = { x: (se0.x + se1.x) / 2, y: (se0.y + se1.y) / 2 };
+  const exitMid = { x: (sx0.x + sx1.x) / 2, y: (sx0.y + sx1.y) / 2 };
+  const inOrigin = countingZone.in_direction === "entry_to_exit" ? entryMid : exitMid;
+  const inTarget = countingZone.in_direction === "entry_to_exit" ? exitMid : entryMid;
+  const directionMode = resolveDirectionMode(countingZone);
+
+  const lateralOffset = directionMode === "both" ? 30 : 0;
+  const inArrow = buildArrowGeometry(inOrigin, inTarget, -lateralOffset);
+  const outArrow = buildArrowGeometry(inTarget, inOrigin, -lateralOffset);
+
+  const roiSvgPoints = roiPolygon
+    .map((pt) => {
+      const p = toSvg(pt);
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  const corridorPoints = buildCorridorPolygonPoints(se0, se1, sx0, sx1);
+  const line1Badge = pickLineBadgePosition(se0, se1);
+  const line2Badge = pickLineBadgePosition(sx0, sx1);
+
+  const activeNormalizedPoint: NormalizedPoint | null = activeHandle
+    ? activeHandle.kind === "entry"
+      ? countingZone.entry_line[activeHandle.index]
+      : activeHandle.kind === "exit"
+        ? countingZone.exit_line[activeHandle.index]
+        : (roiPolygon[activeHandle.index] ?? null)
+    : null;
+  const activeSvgPoint = activeNormalizedPoint ? toSvg(activeNormalizedPoint) : null;
+
+  return (
+    <div className="space-y-3.5">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-secondary)]">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
+            <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+            Line 1
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            Line 2
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
+            <span className="h-2 w-2 rounded-full bg-sky-400" aria-hidden="true" />
+            Detection Area
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {referenceImageUrl ? (
+            <Button variant="secondary" size="sm" onClick={handleClearSnapshot}>
+              <Radio className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
+              Use Live Feed
+            </Button>
+          ) : (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand)] active:scale-[0.97]">
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Load Snapshot
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleUploadReference}
+                className="sr-only"
+              />
+            </label>
+          )}
+
+          <Button variant="secondary" size="sm" onClick={toggleDirection}>
+            <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+            {directionMode === "both" ? "Flip IN / OUT" : "Flip Direction"}
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onChangeRoi(roiPolygon.length > 0 ? [] : DEFAULT_ROI)}
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            {roiPolygon.length > 0 ? "Clear Area" : "Restore Area"}
+          </Button>
+        </div>
+      </div>
+
+      {/* True 16:9 canvas with matching 1600x900 SVG coordinate space so handles, arrows, and labels never stretch */}
+      <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[#0b1324] shadow-[var(--shadow-card)] select-none">
+        {referenceImageUrl ? (
+          <img
+            src={referenceImageUrl}
+            alt="Camera calibration reference frame"
+            className="h-full w-full object-contain"
+            draggable={false}
+          />
+        ) : (
+          <LiveStreamPlayer
+            webrtcUrl={webrtcUrl}
+            hideStatusBadge
+            onStateChange={setStreamState}
+            className="h-full w-full"
+          />
+        )}
+
+        {/* Subtle status pill matching Live Monitor */}
+        <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#152850]/82 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                referenceImageUrl
+                  ? "bg-sky-400"
+                  : streamState === "live"
+                    ? "bg-emerald-400"
+                    : streamState === "connecting" || streamState === "reconnecting"
+                      ? "bg-[var(--gold)]"
+                      : "bg-rose-400",
+              )}
+              aria-hidden="true"
+            />
+            {referenceImageUrl
+              ? "SNAPSHOT"
+              : streamState === "live"
+                ? "LIVE"
+                : streamState.toUpperCase()}
+          </span>
+        </div>
+
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+          preserveAspectRatio="xMidYMid meet"
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className={cn(
+            "absolute inset-0 h-full w-full touch-none",
+            activeHandle ? "cursor-grabbing" : "cursor-default",
+          )}
+          aria-label="Virtual line and ROI calibration canvas"
+        >
+          <defs>
+            <marker
+              id="cal-in-arrow"
+              viewBox="0 0 22 22"
+              markerWidth="22"
+              markerHeight="22"
+              refX="17"
+              refY="11"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 3 3.5 L 19 11 L 3 18.5 L 7.2 11 z"
+                fill="#34d399"
+                stroke="rgba(11, 19, 36, 0.72)"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+            </marker>
+            <marker
+              id="cal-out-arrow"
+              viewBox="0 0 22 22"
+              markerWidth="22"
+              markerHeight="22"
+              refX="17"
+              refY="11"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 3 3.5 L 19 11 L 3 18.5 L 7.2 11 z"
+                fill="#fbbf24"
+                stroke="rgba(11, 19, 36, 0.72)"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+            </marker>
+            <filter id="cal-soft-shadow" x="-30%" y="-30%" width="160%" height="160%">
+              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#0b1324" floodOpacity="0.55" />
+            </filter>
+          </defs>
+
+          {/* ROI Detection Polygon */}
+          {roiPolygon.length >= 3 && (
+            <polygon
+              points={roiSvgPoints}
+              fill="rgba(56, 189, 248, 0.08)"
+              stroke="#38bdf8"
+              strokeWidth="2.5"
+              strokeDasharray="12 8"
+              strokeLinejoin="round"
+            />
+          )}
+
+          {/* Soft translucent corridor connecting Line 1 and Line 2 */}
+          <polygon
+            points={corridorPoints}
+            fill={
+              directionMode === "out"
+                ? "rgba(251, 191, 36, 0.09)"
+                : "rgba(52, 211, 153, 0.08)"
+            }
+          />
+
+          {/* Line 1 with dark casing for crisp legibility on bright or dark backgrounds */}
+          <line
+            x1={se0.x}
+            y1={se0.y}
+            x2={se1.x}
+            y2={se1.y}
+            stroke="rgba(11, 19, 36, 0.62)"
+            strokeWidth="8"
+            strokeLinecap="round"
+          />
+          <line
+            x1={se0.x}
+            y1={se0.y}
+            x2={se1.x}
+            y2={se1.y}
+            stroke="#f59e0b"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+
+          {/* Line 2 with dark casing */}
+          <line
+            x1={sx0.x}
+            y1={sx0.y}
+            x2={sx1.x}
+            y2={sx1.y}
+            stroke="rgba(11, 19, 36, 0.62)"
+            strokeWidth="8"
+            strokeLinecap="round"
+          />
+          <line
+            x1={sx0.x}
+            y1={sx0.y}
+            x2={sx1.x}
+            y2={sx1.y}
+            stroke="#10b981"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+
+          {/* Direction Arrow: IN */}
+          {(directionMode === "in" || directionMode === "both") && (
+            <g className="pointer-events-none">
+              <line
+                x1={inArrow.start.x}
+                y1={inArrow.start.y}
+                x2={inArrow.end.x}
+                y2={inArrow.end.y}
+                stroke="rgba(11, 19, 36, 0.55)"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+              <line
+                x1={inArrow.start.x}
+                y1={inArrow.start.y}
+                x2={inArrow.end.x}
+                y2={inArrow.end.y}
+                stroke="#34d399"
+                strokeWidth="3.5"
+                strokeDasharray="10 8"
+                strokeLinecap="round"
+                markerEnd="url(#cal-in-arrow)"
+              />
+              <g transform={`translate(${inArrow.mid.x}, ${inArrow.mid.y})`} filter="url(#cal-soft-shadow)">
+                <rect
+                  x="-30"
+                  y="-17"
+                  width="60"
+                  height="34"
+                  rx="17"
+                  fill="rgba(15, 29, 58, 0.92)"
+                  stroke="#34d399"
+                  strokeWidth="2"
+                />
+                <text
+                  x="0"
+                  y="6"
+                  textAnchor="middle"
+                  fill="#6ee7b7"
+                  fontSize="17"
+                  fontWeight="700"
+                  letterSpacing="0.06em"
+                >
+                  IN
+                </text>
+              </g>
+            </g>
+          )}
+
+          {/* Direction Arrow: OUT */}
+          {(directionMode === "out" || directionMode === "both") && (
+            <g className="pointer-events-none">
+              <line
+                x1={outArrow.start.x}
+                y1={outArrow.start.y}
+                x2={outArrow.end.x}
+                y2={outArrow.end.y}
+                stroke="rgba(11, 19, 36, 0.55)"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+              <line
+                x1={outArrow.start.x}
+                y1={outArrow.start.y}
+                x2={outArrow.end.x}
+                y2={outArrow.end.y}
+                stroke="#fbbf24"
+                strokeWidth="3.5"
+                strokeDasharray="10 8"
+                strokeLinecap="round"
+                markerEnd="url(#cal-out-arrow)"
+              />
+              <g transform={`translate(${outArrow.mid.x}, ${outArrow.mid.y})`} filter="url(#cal-soft-shadow)">
+                <rect
+                  x="-35"
+                  y="-17"
+                  width="70"
+                  height="34"
+                  rx="17"
+                  fill="rgba(15, 29, 58, 0.92)"
+                  stroke="#fbbf24"
+                  strokeWidth="2"
+                />
+                <text
+                  x="0"
+                  y="6"
+                  textAnchor="middle"
+                  fill="#fde68a"
+                  fontSize="17"
+                  fontWeight="700"
+                  letterSpacing="0.06em"
+                >
+                  OUT
+                </text>
+              </g>
+            </g>
+          )}
+
+          {/* Compact Pill Badges for Line 1 & Line 2 */}
+          <g
+            transform={`translate(${line1Badge.x}, ${line1Badge.y})`}
+            filter="url(#cal-soft-shadow)"
+            className="pointer-events-none"
+          >
+            <rect
+              x="-54"
+              y="-17"
+              width="108"
+              height="34"
+              rx="17"
+              fill="rgba(15, 29, 58, 0.9)"
+              stroke="rgba(245, 158, 11, 0.78)"
+              strokeWidth="1.8"
+            />
+            <circle cx="-33" cy="0" r="5" fill="#f59e0b" />
+            <text
+              x="8"
+              y="5.5"
+              textAnchor="middle"
+              fill="#ffffff"
+              fontSize="16"
+              fontWeight="700"
+              letterSpacing="0.05em"
+            >
+              LINE 1
+            </text>
+          </g>
+
+          <g
+            transform={`translate(${line2Badge.x}, ${line2Badge.y})`}
+            filter="url(#cal-soft-shadow)"
+            className="pointer-events-none"
+          >
+            <rect
+              x="-54"
+              y="-17"
+              width="108"
+              height="34"
+              rx="17"
+              fill="rgba(15, 29, 58, 0.9)"
+              stroke="rgba(16, 185, 129, 0.78)"
+              strokeWidth="1.8"
+            />
+            <circle cx="-33" cy="0" r="5" fill="#10b981" />
+            <text
+              x="8"
+              y="5.5"
+              textAnchor="middle"
+              fill="#ffffff"
+              fontSize="16"
+              fontWeight="700"
+              letterSpacing="0.05em"
+            >
+              LINE 2
+            </text>
+          </g>
+
+          {/* ROI Vertex Handles */}
+          {roiPolygon.map((pt, idx) => {
+            const p = toSvg(pt);
+            const handle: DragHandle = { kind: "roi", index: idx };
+            const isActive = isSameHandle(activeHandle, handle);
+            const isHovered = isSameHandle(hoveredHandle, handle);
+            return (
+              <g
+                key={`roi-${idx}`}
+                transform={`translate(${p.x}, ${p.y})`}
+                className="cursor-grab active:cursor-grabbing"
+                onPointerEnter={() => setHoveredHandle(handle)}
+                onPointerLeave={() => setHoveredHandle(null)}
+                onPointerDown={(e) => handlePointerDown(handle, e)}
+              >
+                <circle r="24" fill="transparent" />
+                <circle
+                  r={isActive ? 17 : isHovered ? 15 : 10}
+                  fill="rgba(56, 189, 248, 0.24)"
+                  className="transition-[r,opacity] duration-150 ease-[var(--ease-out-expo)]"
+                  opacity={isActive || isHovered ? 1 : 0}
+                />
+                <circle
+                  r={isActive ? 10 : 8.5}
+                  fill="#ffffff"
+                  stroke="#0ea5e9"
+                  strokeWidth="3.2"
+                  filter="url(#cal-soft-shadow)"
+                />
+              </g>
+            );
+          })}
+
+          {/* Line 1 Endpoint Handles */}
+          {countingZone.entry_line.map((pt, idx) => {
+            const p = toSvg(pt);
+            const handle: DragHandle = { kind: "entry", index: idx as 0 | 1 };
+            const isActive = isSameHandle(activeHandle, handle);
+            const isHovered = isSameHandle(hoveredHandle, handle);
+            return (
+              <g
+                key={`entry-${idx}`}
+                transform={`translate(${p.x}, ${p.y})`}
+                className="cursor-grab active:cursor-grabbing"
+                onPointerEnter={() => setHoveredHandle(handle)}
+                onPointerLeave={() => setHoveredHandle(null)}
+                onPointerDown={(e) => handlePointerDown(handle, e)}
+              >
+                <circle r="26" fill="transparent" />
+                <circle
+                  r={isActive ? 20 : isHovered ? 17 : 12}
+                  fill="rgba(245, 158, 11, 0.26)"
+                  className="transition-[r,opacity] duration-150 ease-[var(--ease-out-expo)]"
+                  opacity={isActive || isHovered ? 1 : 0}
+                />
+                <circle
+                  r={isActive ? 11.5 : 10}
+                  fill="#f59e0b"
+                  stroke="#ffffff"
+                  strokeWidth="3"
+                  filter="url(#cal-soft-shadow)"
+                />
+              </g>
+            );
+          })}
+
+          {/* Line 2 Endpoint Handles */}
+          {countingZone.exit_line.map((pt, idx) => {
+            const p = toSvg(pt);
+            const handle: DragHandle = { kind: "exit", index: idx as 0 | 1 };
+            const isActive = isSameHandle(activeHandle, handle);
+            const isHovered = isSameHandle(hoveredHandle, handle);
+            return (
+              <g
+                key={`exit-${idx}`}
+                transform={`translate(${p.x}, ${p.y})`}
+                className="cursor-grab active:cursor-grabbing"
+                onPointerEnter={() => setHoveredHandle(handle)}
+                onPointerLeave={() => setHoveredHandle(null)}
+                onPointerDown={(e) => handlePointerDown(handle, e)}
+              >
+                <circle r="26" fill="transparent" />
+                <circle
+                  r={isActive ? 20 : isHovered ? 17 : 12}
+                  fill="rgba(16, 185, 129, 0.26)"
+                  className="transition-[r,opacity] duration-150 ease-[var(--ease-out-expo)]"
+                  opacity={isActive || isHovered ? 1 : 0}
+                />
+                <circle
+                  r={isActive ? 11.5 : 10}
+                  fill="#10b981"
+                  stroke="#ffffff"
+                  strokeWidth="3"
+                  filter="url(#cal-soft-shadow)"
+                />
+              </g>
+            );
+          })}
+
+          {/* Precision live coordinate readout while actively dragging a handle */}
+          {activeSvgPoint && activeNormalizedPoint && (
+            <g
+              transform={`translate(${clamp(activeSvgPoint.x, 90, SVG_W - 90)}, ${
+                activeSvgPoint.y > 82 ? activeSvgPoint.y - 44 : activeSvgPoint.y + 46
+              })`}
+              filter="url(#cal-soft-shadow)"
+              className="pointer-events-none"
+            >
+              <rect
+                x="-78"
+                y="-18"
+                width="156"
+                height="36"
+                rx="18"
+                fill="rgba(15, 29, 58, 0.94)"
+                stroke="rgba(201, 162, 95, 0.8)"
+                strokeWidth="1.8"
+              />
+              <text
+                x="0"
+                y="6"
+                textAnchor="middle"
+                fill="#ffffff"
+                fontSize="16.5"
+                fontWeight="600"
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+              >
+                {activeNormalizedPoint.x.toFixed(3)}, {activeNormalizedPoint.y.toFixed(3)}
+              </text>
+            </g>
+          )}
+        </svg>
+      </div>
+
+      {/* Balanced 2-Column Coordinate Readout */}
+      <div className="grid divide-y divide-[var(--border-card)] rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink-primary)]">
+            <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+            Line 1
+          </span>
+          <span className="font-mono text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
+            {e0.x.toFixed(3)}, {e0.y.toFixed(3)} → {e1.x.toFixed(3)}, {e1.y.toFixed(3)}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink-primary)]">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            Line 2
+          </span>
+          <span className="font-mono text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
+            {x0.x.toFixed(3)}, {x0.y.toFixed(3)} → {x1.x.toFixed(3)}, {x1.y.toFixed(3)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
