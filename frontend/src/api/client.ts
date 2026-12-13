@@ -48,13 +48,21 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details: unknown;
+  readonly retryAfterSeconds?: number;
 
-  constructor(status: number, code: string, message: string, details: unknown = null) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: unknown = null,
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -140,11 +148,25 @@ async function requestEnvelope<T>(
 
   if (!response.ok || !parsed || !parsed.success) {
     const errPayload = parsed && !parsed.success ? parsed : null;
+    const detailsObj =
+      errPayload?.details && typeof errPayload.details === "object"
+        ? (errPayload.details as Record<string, unknown>)
+        : null;
+    const detailsRetry =
+      typeof detailsObj?.retry_after_seconds === "number"
+        ? detailsObj.retry_after_seconds
+        : undefined;
+    const headerRetryRaw = response.headers.get("Retry-After");
+    const headerRetry = headerRetryRaw ? Number.parseInt(headerRetryRaw, 10) : Number.NaN;
+    const retryAfterSeconds =
+      detailsRetry ?? (Number.isFinite(headerRetry) && headerRetry > 0 ? headerRetry : undefined);
+
     throw new ApiError(
       response.status,
       errPayload?.error || "HTTP_ERROR",
       errPayload?.message || `Request failed with status ${response.status}`,
       errPayload?.details ?? null,
+      retryAfterSeconds,
     );
   }
 

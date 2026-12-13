@@ -1,11 +1,5 @@
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { useMemo, useState } from "react";
 import { appendAuthTokenToUrl, getApiBaseUrl } from "../../../api/client";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
@@ -18,7 +12,8 @@ import { PERMISSIONS } from "../../auth/authTypes";
 import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
 import type { Direction, VehicleType } from "../../../types/domain";
 import { useSites } from "../../sites/hooks/useSites";
-import { eventsApi, type ExportFormat } from "../api/eventsApi";
+import type { ExportFormat } from "../api/eventsApi";
+import { ExportPreviewModal } from "../components/ExportPreviewModal";
 import { useCrossingEvents } from "../hooks/useCrossingEvents";
 
 const PER_PAGE_OPTIONS = [10, 20, 50, 100] as const;
@@ -92,13 +87,17 @@ export function EventsPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
-  const [openMenu, setOpenMenu] = useState<ExportFormat | null>(null);
-  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [previewFormat, setPreviewFormat] = useState<ExportFormat | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const exportActionsRef = useRef<HTMLDivElement | null>(null);
 
   const sitesQuery = useSites();
+  const siteNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sitesQuery.data?.items ?? []) {
+      map.set(s.code, s.name);
+    }
+    return map;
+  }, [sitesQuery.data?.items]);
 
   const fromIso = useMemo(() => toStartOfDayUtcIso(fromDate), [fromDate]);
   const toIso = useMemo(() => toEndOfDayUtcIso(toDate), [toDate]);
@@ -129,33 +128,11 @@ export function EventsPage() {
         badgeTone: evt.direction === "in" ? "emerald" : "gold",
         meta: [
           `Camera: ${evt.camera_id}`,
-          `Site: ${evt.site_id}`,
+          `Location: ${siteNameByCode.get(evt.site_id) ?? evt.site_id}`,
           `Confidence: ${(evt.confidence * 100).toFixed(1)}%`,
         ],
       }));
-  }, [data?.items, snapshotBase]);
-
-  useEffect(() => {
-    if (!openMenu) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      if (exportActionsRef.current && !exportActionsRef.current.contains(event.target as Node)) {
-        setOpenMenu(null);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenMenu(null);
-      }
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openMenu]);
+  }, [data?.items, snapshotBase, siteNameByCode]);
 
   function resetPage<T>(setter: (val: T) => void, value: T) {
     setter(value);
@@ -179,42 +156,16 @@ export function EventsPage() {
 
   const hasFilters = Boolean(siteId || vehicleType || direction || fromDate || toDate);
 
-  async function runExport(format: ExportFormat, scope: "filtered" | "all") {
-    if (exportingFormat) return;
-    setOpenMenu(null);
-    setExportError(null);
-    setExportingFormat(format);
-
-    try {
-      await eventsApi.exportReport(
-        scope === "filtered"
-          ? {
-              format,
-              site_id: siteId || undefined,
-              vehicle_type: vehicleType || undefined,
-              direction: direction || undefined,
-              from: fromIso,
-              to: toIso,
-            }
-          : { format },
-      );
-    } catch (err) {
-      setExportError(
-        err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()} report.`,
-      );
-    } finally {
-      setExportingFormat(null);
-    }
-  }
-
-  function handleExportButtonClick(format: ExportFormat) {
-    if (exportingFormat) return;
-    if (!hasFilters) {
-      void runExport(format, "all");
-      return;
-    }
-    setOpenMenu((prev) => (prev === format ? null : format));
-  }
+  const activeExportFilters = useMemo(
+    () => ({
+      site_id: siteId || undefined,
+      vehicle_type: vehicleType || undefined,
+      direction: direction || undefined,
+      from: fromIso,
+      to: toIso,
+    }),
+    [siteId, vehicleType, direction, fromIso, toIso],
+  );
 
   const totalItems = data?.meta.total_items ?? 0;
   const currentPage = data?.meta.current_page ?? page;
@@ -236,110 +187,24 @@ export function EventsPage() {
         </div>
 
         {canExport && (
-          <div ref={exportActionsRef} className="flex items-center gap-2">
-          {/* Export Excel */}
-          <div className="relative">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={exportingFormat !== null}
-              aria-expanded={hasFilters ? openMenu === "xlsx" : undefined}
-              aria-haspopup={hasFilters ? "menu" : undefined}
-              onClick={() => handleExportButtonClick("xlsx")}
-              className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[#21A366]/60 hover:bg-[var(--surface-sand)] active:scale-[0.97] disabled:opacity-50"
+              onClick={() => setPreviewFormat("xlsx")}
+              className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[#21A366]/60 hover:bg-[var(--surface-sand)] active:scale-[0.97]"
             >
               <ExcelLogoIcon />
-              <span>{exportingFormat === "xlsx" ? "Exporting..." : "Export Excel"}</span>
-              {hasFilters && (
-                <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-              )}
+              <span>Export Excel</span>
             </button>
 
-            {openMenu === "xlsx" && (
-              <div
-                role="menu"
-                aria-label="Export Excel scope"
-                className="absolute right-0 z-30 mt-2 w-60 overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] p-1.5 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={totalItems === 0}
-                  onClick={() => void runExport("xlsx", "filtered")}
-                  className="flex w-full flex-col rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--surface-sand)] disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <span className="text-xs font-bold text-[var(--ink-primary)]">
-                    Filtered Data
-                  </span>
-                  <span className="mt-0.5 text-[11px] text-[var(--ink-secondary)] tabular-nums">
-                    {formatNumber(totalItems)} matching events
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void runExport("xlsx", "all")}
-                  className="mt-0.5 flex w-full flex-col rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--surface-sand)]"
-                >
-                  <span className="text-xs font-bold text-[var(--ink-primary)]">All Data</span>
-                  <span className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-                    Ignore active filters
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Export PDF */}
-          <div className="relative">
             <button
               type="button"
-              disabled={exportingFormat !== null}
-              aria-expanded={hasFilters ? openMenu === "pdf" : undefined}
-              aria-haspopup={hasFilters ? "menu" : undefined}
-              onClick={() => handleExportButtonClick("pdf")}
-              className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[#D92323]/50 hover:bg-[var(--surface-sand)] active:scale-[0.97] disabled:opacity-50"
+              onClick={() => setPreviewFormat("pdf")}
+              className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[#D92323]/50 hover:bg-[var(--surface-sand)] active:scale-[0.97]"
             >
               <PdfLogoIcon />
-              <span>{exportingFormat === "pdf" ? "Exporting..." : "Export PDF"}</span>
-              {hasFilters && (
-                <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-              )}
+              <span>Export PDF</span>
             </button>
-
-            {openMenu === "pdf" && (
-              <div
-                role="menu"
-                aria-label="Export PDF scope"
-                className="absolute right-0 z-30 mt-2 w-60 overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] p-1.5 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={totalItems === 0}
-                  onClick={() => void runExport("pdf", "filtered")}
-                  className="flex w-full flex-col rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--surface-sand)] disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <span className="text-xs font-bold text-[var(--ink-primary)]">
-                    Filtered Data
-                  </span>
-                  <span className="mt-0.5 text-[11px] text-[var(--ink-secondary)] tabular-nums">
-                    {formatNumber(totalItems)} matching events
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void runExport("pdf", "all")}
-                  className="mt-0.5 flex w-full flex-col rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--surface-sand)]"
-                >
-                  <span className="text-xs font-bold text-[var(--ink-primary)]">All Data</span>
-                  <span className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-                    Ignore active filters
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
           </div>
         )}
       </div>
@@ -352,12 +217,12 @@ export function EventsPage() {
           </span>
 
           <select
-            aria-label="Filter by site"
+            aria-label="Filter by location"
             value={siteId}
             onChange={(e) => resetPage(setSiteId, e.target.value)}
             className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
           >
-            <option value="">All Sites</option>
+            <option value="">All Locations</option>
             {sitesQuery.data?.items.map((site) => (
               <option key={site.id} value={site.code}>
                 {site.name}
@@ -425,7 +290,6 @@ export function EventsPage() {
         </div>
       </Card>
 
-      {exportError && <ErrorBanner message={exportError} />}
       {isLoading && <LoadingState label="Loading events..." />}
       {error && <ErrorBanner message={error.message} onRetry={() => void refetch()} />}
 
@@ -452,7 +316,7 @@ export function EventsPage() {
                   <th className="px-5 py-3.5">Snapshot</th>
                   <th className="px-5 py-3.5">Time</th>
                   <th className="px-5 py-3.5">Camera</th>
-                  <th className="px-5 py-3.5">Site</th>
+                  <th className="px-5 py-3.5">Location</th>
                   <th className="px-5 py-3.5">Vehicle</th>
                   <th className="px-5 py-3.5">Direction</th>
                   <th className="px-5 py-3.5">Track</th>
@@ -572,6 +436,14 @@ export function EventsPage() {
           </div>
         </Card>
       )}
+
+      <ExportPreviewModal
+        format={previewFormat}
+        activeFilters={activeExportFilters}
+        hasFilters={hasFilters}
+        siteNameByCode={siteNameByCode}
+        onClose={() => setPreviewFormat(null)}
+      />
 
       <SnapshotLightbox
         items={lightboxItems}

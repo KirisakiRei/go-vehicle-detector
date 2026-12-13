@@ -1,12 +1,22 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
+import { Toaster, toast } from "../../components/ui/Toast";
 import { LoginPage } from "./LoginPage";
 
 describe("LoginPage", () => {
+  afterEach(() => {
+    toast.clear();
+  });
+
   it("submits credentials and toggles password visibility", async () => {
     const onLogin = vi.fn().mockResolvedValue(undefined);
-    render(<LoginPage onLogin={onLogin} />);
+    render(
+      <>
+        <Toaster />
+        <LoginPage onLogin={onLogin} />
+      </>,
+    );
 
     const userInput = screen.getByLabelText("Username");
     const passInput = screen.getByLabelText("Password");
@@ -25,19 +35,33 @@ describe("LoginPage", () => {
     });
   });
 
-  it("shows lockout warning when API returns ACCOUNT_LOCKED", async () => {
+  it("shows stacked toast warning and disables Sign In with countdown when rate-limited", async () => {
     const onLogin = vi
       .fn()
       .mockRejectedValue(
-        new ApiError(429, "ACCOUNT_LOCKED", "too many failed login attempts; retry in 15 minutes"),
+        new ApiError(
+          429,
+          "ACCOUNT_LOCKED",
+          "too many failed login attempts; try again in 15 minutes",
+          { retry_after_seconds: 900 },
+          900,
+        ),
       );
-    render(<LoginPage onLogin={onLogin} />);
+    render(
+      <>
+        <Toaster />
+        <LoginPage onLogin={onLogin} />
+      </>,
+    );
 
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "admin" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "wrongpass" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
 
     expect(await screen.findByText("Sign-in temporarily restricted")).toBeInTheDocument();
-    expect(screen.getByText(/retry in 15 minutes/i)).toBeInTheDocument();
+    expect(screen.getByText(/Try again in 15 minutes/i)).toBeInTheDocument();
+
+    const submitBtn = screen.getByRole("button", { name: /Try again in 15m/i });
+    expect(submitBtn).toBeDisabled();
   });
 });

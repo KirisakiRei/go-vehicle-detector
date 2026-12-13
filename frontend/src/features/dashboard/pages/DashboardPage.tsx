@@ -197,7 +197,7 @@ export function DashboardPage() {
             </span>
 
             <select
-              aria-label="Filter by site"
+              aria-label="Filter by location"
               value={siteId}
               onChange={(e) => {
                 setSiteId(e.target.value);
@@ -205,7 +205,7 @@ export function DashboardPage() {
               }}
               className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand-hover)] focus:border-[var(--gold)] focus:outline-none"
             >
-              <option value="">All Sites</option>
+              <option value="">All Locations</option>
               {(sitesQuery.data?.items ?? []).map((site) => (
                 <option key={site.id} value={site.code}>
                   {site.name}

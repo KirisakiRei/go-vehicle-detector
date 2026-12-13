@@ -77,8 +77,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 				c,
 				http.StatusTooManyRequests,
 				"ACCOUNT_LOCKED",
-				fmt.Sprintf("too many failed login attempts; retry in %d minutes", max(1, (retrySec+59)/60)),
-				nil,
+				fmt.Sprintf("too many failed login attempts; try again in %d minutes", max(1, (retrySec+59)/60)),
+				gin.H{"retry_after_seconds": retrySec},
 			)
 			return
 		}

@@ -27,6 +27,7 @@ import { resolveDirectionMode } from "../../../lib/geometry";
 import type { Camera } from "../../../types/domain";
 import { useDashboardSummary } from "../../dashboard/hooks/useDashboard";
 import { useCrossingEvents } from "../../events/hooks/useCrossingEvents";
+import { useSites } from "../../sites/hooks/useSites";
 import {
   LiveCameraWall,
   resolveGridSpec,
@@ -124,13 +125,23 @@ export function LiveMonitoringPage() {
   const [listOffset, setListOffset] = useState(0);
   const [cameraSearch, setCameraSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "issues">("all");
+  const [locationFilter, setLocationFilter] = useState("");
   const [gateFilter, setGateFilter] = useState<"all" | "motorcycle" | "four_wheeler">("all");
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const wallRef = useRef<HTMLDivElement | null>(null);
 
   const camerasQuery = useCameras({ per_page: 100 });
+  const sitesQuery = useSites();
   const cameras = useMemo(() => camerasQuery.data?.items ?? [], [camerasQuery.data?.items]);
+  const sites = useMemo(() => sitesQuery.data?.items ?? [], [sitesQuery.data?.items]);
+  const siteNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sites) {
+      map.set(s.code, s.name);
+    }
+    return map;
+  }, [sites]);
 
   const fleetCounts = useMemo(() => {
     let online = 0;
@@ -154,23 +165,31 @@ export function LiveMonitoringPage() {
       if (statusFilter === "issues" && cam.status === "online") {
         return false;
       }
+      if (locationFilter && cam.site_id !== locationFilter) {
+        return false;
+      }
       if (gateFilter !== "all" && cam.gate_type !== gateFilter) {
         return false;
       }
       if (q) {
-        const hay = `${cam.name} ${cam.camera_id} ${cam.site_id} ${cam.assigned_worker ?? ""}`.toLowerCase();
+        const locName = siteNameByCode.get(cam.site_id) ?? "";
+        const hay = `${cam.name} ${cam.camera_id} ${cam.site_id} ${locName} ${cam.assigned_worker ?? ""}`.toLowerCase();
         if (!hay.includes(q)) {
           return false;
         }
       }
       return true;
     });
-  }, [cameras, cameraSearch, statusFilter, gateFilter]);
+  }, [cameras, cameraSearch, statusFilter, locationFilter, gateFilter, siteNameByCode]);
 
   const requestedCameraId = searchParams.get("camera");
   const activeCamera = useMemo(
-    () => pickDefaultCamera(cameras, requestedCameraId),
-    [cameras, requestedCameraId],
+    () =>
+      pickDefaultCamera(
+        filteredCameras.length > 0 ? filteredCameras : cameras,
+        requestedCameraId,
+      ),
+    [filteredCameras, cameras, requestedCameraId],
   );
   const showOverlay = activeCamera
     ? (overlayOverrides[activeCamera.camera_id] ??
@@ -609,6 +628,25 @@ export function LiveMonitoringPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {sites.length > 0 && (
+            <select
+              value={locationFilter}
+              onChange={(e) => {
+                setLocationFilter(e.target.value);
+                setListOffset(0);
+                setWallPage(0);
+              }}
+              aria-label="Filter by location"
+              className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
+            >
+              <option value="">All Locations</option>
+              {sites.map((site) => (
+                <option key={site.id} value={site.code}>
+                  {site.name}
+                </option>
+              ))}
+            </select>
+          )}
           {fleetCounts.total > VISIBLE_CAMERA_SLOTS && (
             <>
               <div className="relative">
@@ -624,7 +662,7 @@ export function LiveMonitoringPage() {
                     setListOffset(0);
                     setWallPage(0);
                   }}
-                  placeholder="Search camera / site..."
+                  placeholder="Search camera / location..."
                   aria-label="Search cameras"
                   className="w-44 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--gold)] focus:outline-none"
                 />
@@ -690,7 +728,7 @@ export function LiveMonitoringPage() {
         filteredCameras.length === 0 ? (
           <EmptyState
             title="No cameras match the active filter"
-            description="Reset the status, gate type, or search filter to see your camera wall."
+            description="Reset the status, location, gate type, or search filter to see your camera wall."
           />
         ) : (
           <LiveCameraWall

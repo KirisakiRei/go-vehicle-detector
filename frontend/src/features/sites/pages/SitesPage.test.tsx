@@ -113,11 +113,11 @@ describe("SitesPage", () => {
     expect(screen.getByText("1 camera")).toBeInTheDocument();
     expect(screen.getByText("0 cameras")).toBeInTheDocument();
 
-    // 1. Add Site via modal (auto-slugs Site Code from Display Name)
-    fireEvent.click(screen.getByRole("button", { name: /Add Site/i }));
-    fireEvent.change(screen.getByLabelText("Display Name"), { target: { value: "West Plaza" } });
-    fireEvent.change(screen.getByLabelText("Location"), { target: { value: "Binjai" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create Site" }));
+    // 1. Add Location via modal (auto-slugs Location Code from Location Name)
+    fireEvent.click(screen.getByRole("button", { name: /Add Location/i }));
+    fireEvent.change(screen.getByLabelText("Location Name"), { target: { value: "West Plaza" } });
+    fireEvent.change(screen.getByLabelText("Area / Floor"), { target: { value: "Binjai" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Location" }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith({
@@ -127,12 +127,12 @@ describe("SitesPage", () => {
       });
     });
 
-    // 2. Edit Site via modal
+    // 2. Edit Location via modal
     fireEvent.click(screen.getByRole("button", { name: "Edit Mall Central" }));
-    fireEvent.change(screen.getByLabelText("Display Name"), {
+    fireEvent.change(screen.getByLabelText("Location Name"), {
       target: { value: "Mall Central Updated" },
     });
-    fireEvent.change(screen.getByLabelText("Location"), { target: { value: "Medan Kota" } });
+    fireEvent.change(screen.getByLabelText("Area / Floor"), { target: { value: "Medan Kota" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => {
@@ -142,16 +142,16 @@ describe("SitesPage", () => {
       });
     });
 
-    // 3. Delete guard blocks site with assigned cameras
+    // 3. Delete guard blocks location with assigned cameras
     fireEvent.click(screen.getByRole("button", { name: "Delete Mall Central" }));
-    expect(screen.getByText("Cannot Delete Site")).toBeInTheDocument();
+    expect(screen.getByText("Cannot Delete Location")).toBeInTheDocument();
     expect(screen.getByText("North Gate R4")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete Site" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete Location" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    // 4. Empty site allows deletion
+    // 4. Empty location allows deletion
     fireEvent.click(screen.getByRole("button", { name: "Delete Annex Building" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete Site" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Location" }));
 
     await waitFor(() => {
       expect(removeSpy).toHaveBeenCalledWith("site-empty");

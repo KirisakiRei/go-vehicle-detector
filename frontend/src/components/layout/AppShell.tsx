@@ -1,26 +1,26 @@
 import {
-  Building2,
   Camera,
-  ChevronDown,
   FileText,
   FlaskConical,
   KeyRound,
   LayoutGrid,
   LogOut,
+  MapPin,
   Moon,
-  Radio,
   Server,
   ShieldCheck,
   Sun,
+  User as UserIcon,
   Video,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useRealtimeEvents } from "../../api/useRealtimeEvents";
 import { useAuth } from "../../features/auth/AuthGate";
 import { PERMISSIONS, type Permission } from "../../features/auth/authTypes";
 import { ChangePasswordModal } from "../../features/auth/ChangePasswordModal";
 import { cn } from "../../lib/cn";
+import { runThemeTransition } from "../../lib/themeTransition";
 
 interface AppShellProps {
   children: ReactNode;
@@ -38,7 +38,7 @@ const RAIL_ITEMS = [
   { to: "/live", label: "Live Monitor", icon: Video, permission: PERMISSIONS.LIVE_MONITOR_VIEW, end: false },
   { to: "/events", label: "Events", icon: FileText, permission: PERMISSIONS.EVENTS_VIEW, end: false },
   { to: "/cameras", label: "Cameras", icon: Camera, permission: PERMISSIONS.CAMERAS_VIEW, end: false },
-  { to: "/sites", label: "Sites", icon: Building2, permission: PERMISSIONS.SITES_VIEW, end: false },
+  { to: "/sites", label: "Locations", icon: MapPin, permission: PERMISSIONS.SITES_VIEW, end: false },
   { to: "/system", label: "System", icon: Server, permission: PERMISSIONS.SYSTEM_VIEW, end: false },
   { to: "/users", label: "Access Control", icon: ShieldCheck, permission: PERMISSIONS.USERS_VIEW, end: false },
 ] as const;
@@ -59,7 +59,7 @@ const MONITORING_TABS: NavTabItem[] = [
 
 const INFRASTRUCTURE_TABS: NavTabItem[] = [
   { to: "/cameras", label: "Cameras", permission: PERMISSIONS.CAMERAS_VIEW, end: true },
-  { to: "/sites", label: "Sites", permission: PERMISSIONS.SITES_VIEW },
+  { to: "/sites", label: "Locations", permission: PERMISSIONS.SITES_VIEW },
   { to: "/system", label: "System", permission: PERMISSIONS.SYSTEM_VIEW },
   { to: "/users", label: "Access Control", permission: PERMISSIONS.USERS_VIEW },
 ];
@@ -75,12 +75,43 @@ function formatGateShort(code: string): string {
   return code;
 }
 
+function RailTooltip({
+  label,
+  hint,
+  instant,
+}: {
+  label: string;
+  hint?: string;
+  instant: boolean;
+}) {
+  return (
+    <span
+      role="tooltip"
+      className={cn(
+        "pointer-events-none absolute top-1/2 left-[calc(100%+14px)] z-50 flex origin-left -translate-y-1/2 items-center gap-2 rounded-xl border border-[var(--gold)]/30 bg-[var(--navy)] px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-[0_10px_24px_-6px_rgba(11,19,36,0.38)]",
+        "opacity-0 -translate-x-1 scale-[0.96] transition-[transform,opacity] ease-[var(--ease-out-expo)]",
+        "group-hover:translate-x-0 group-hover:scale-100 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:scale-100 group-focus-visible:opacity-100",
+        instant ? "duration-75 delay-0" : "duration-150 delay-100",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute top-1/2 -left-1 h-2 w-2 -translate-y-1/2 rotate-45 border-b border-l border-[var(--gold)]/30 bg-[var(--navy)]"
+      />
+      <span>{label}</span>
+      {hint && <span className="text-[10px] font-medium text-[var(--gold)]">{hint}</span>}
+    </span>
+  );
+}
+
 export function AppShell({ children }: AppShellProps) {
   const realtimeStatus = useRealtimeEvents();
   const location = useLocation();
   const { authEnabled, user, isSuperAdmin, can, logout } = useAuth();
   const [accountOpen, setAccountOpen] = useState(false);
   const [changePwOpen, setChangePwOpen] = useState(false);
+  const [instantRailTooltips, setInstantRailTooltips] = useState(false);
+  const railHoverTimerRef = useRef<number | null>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -117,6 +148,31 @@ export function AppShell({ children }: AppShellProps) {
     };
   }, [accountOpen]);
 
+  useEffect(() => {
+    return () => {
+      if (railHoverTimerRef.current !== null) {
+        window.clearTimeout(railHoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  function handleRailMouseEnter() {
+    if (railHoverTimerRef.current !== null) {
+      window.clearTimeout(railHoverTimerRef.current);
+    }
+    railHoverTimerRef.current = window.setTimeout(() => {
+      setInstantRailTooltips(true);
+    }, 120);
+  }
+
+  function handleRailMouseLeave() {
+    if (railHoverTimerRef.current !== null) {
+      window.clearTimeout(railHoverTimerRef.current);
+      railHoverTimerRef.current = null;
+    }
+    setInstantRailTooltips(false);
+  }
+
   const visibleRailItems = RAIL_ITEMS.filter((item) => can(item.permission));
   const showLabItem = can(LAB_RAIL_ITEM.permission);
 
@@ -144,22 +200,27 @@ export function AppShell({ children }: AppShellProps) {
   const gateScope = user.allowed_gate_types ?? [];
   const hasScopeRestriction = !isSuperAdmin && (siteScope.length > 0 || gateScope.length > 0);
   const scopeLabel = [
-    siteScope.length > 0 ? (siteScope.length === 1 ? siteScope[0] : `${siteScope.length} Sites`) : "All Sites",
+    siteScope.length > 0
+      ? siteScope.length === 1
+        ? siteScope[0]
+        : `${siteScope.length} Locations`
+      : "All Locations",
     gateScope.length > 0 ? gateScope.map(formatGateShort).join(" · ") : "All Gates",
   ].join(" · ");
 
-  const initials = (user.full_name || user.username || "OP")
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
+  function handleToggleTheme(triggerEl: HTMLButtonElement) {
+    runThemeTransition(() => {
+      setTheme((prev) => (prev === "light" ? "dark" : "light"));
+    }, triggerEl);
+  }
 
   return (
     <div className="relative min-h-screen bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
       {/* Slim Fixed Curved Deep Navy Left Navigation Rail (Desktop) */}
       <aside
         aria-label="Primary sidebar navigation"
+        onMouseEnter={handleRailMouseEnter}
+        onMouseLeave={handleRailMouseLeave}
         className="fixed top-0 left-0 z-40 hidden h-screen w-[68px] select-none lg:flex lg:flex-col lg:justify-center"
       >
         <div className="relative flex h-[min(640px,92vh)] w-[68px] flex-col items-center justify-between py-[82px] text-white">
@@ -178,11 +239,10 @@ export function AppShell({ children }: AppShellProps) {
                 key={to}
                 to={to}
                 end={end}
-                title={label}
                 aria-label={label}
                 className={({ isActive }) =>
                   cn(
-                    "group flex h-10 w-10 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] active:scale-[0.96]",
+                    "group relative flex h-10 w-10 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] active:scale-[0.96]",
                     isActive
                       ? "bg-white text-[var(--navy)] shadow-xs"
                       : "text-slate-300/85 hover:bg-white/10 hover:text-white",
@@ -190,13 +250,16 @@ export function AppShell({ children }: AppShellProps) {
                 }
               >
                 {({ isActive }) => (
-                  <Icon
-                    className={cn(
-                      "h-[18px] w-[18px] shrink-0",
-                      isActive ? "text-[var(--gold)]" : "text-slate-300/85 group-hover:text-white",
-                    )}
-                    aria-hidden="true"
-                  />
+                  <>
+                    <Icon
+                      className={cn(
+                        "h-[18px] w-[18px] shrink-0",
+                        isActive ? "text-[var(--gold)]" : "text-slate-300/85 group-hover:text-white",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <RailTooltip label={label} instant={instantRailTooltips} />
+                  </>
                 )}
               </NavLink>
             ))}
@@ -207,11 +270,10 @@ export function AppShell({ children }: AppShellProps) {
                 <NavLink
                   to={LAB_RAIL_ITEM.to}
                   end={LAB_RAIL_ITEM.end}
-                  title={LAB_RAIL_ITEM.label}
                   aria-label={LAB_RAIL_ITEM.label}
                   className={({ isActive }) =>
                     cn(
-                      "group flex h-10 w-10 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] active:scale-[0.96]",
+                      "group relative flex h-10 w-10 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] active:scale-[0.96]",
                       isActive
                         ? "bg-white text-[var(--navy)] shadow-xs"
                         : "text-slate-300/85 hover:bg-white/10 hover:text-white",
@@ -219,13 +281,16 @@ export function AppShell({ children }: AppShellProps) {
                   }
                 >
                   {({ isActive }) => (
-                    <LabIcon
-                      className={cn(
-                        "h-[18px] w-[18px] shrink-0",
-                        isActive ? "text-[var(--gold)]" : "text-slate-300/85 group-hover:text-white",
-                      )}
-                      aria-hidden="true"
-                    />
+                    <>
+                      <LabIcon
+                        className={cn(
+                          "h-[18px] w-[18px] shrink-0",
+                          isActive ? "text-[var(--gold)]" : "text-slate-300/85 group-hover:text-white",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <RailTooltip label={LAB_RAIL_ITEM.label} instant={instantRailTooltips} />
+                    </>
                   )}
                 </NavLink>
               </>
@@ -235,20 +300,20 @@ export function AppShell({ children }: AppShellProps) {
           {/* Bottom Theme Toggle */}
           <button
             type="button"
-            onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
-            title={
-              theme === "light"
-                ? `Switch to dark mode · ${realtimeStatus === "live" ? "Connected" : "Reconnecting"}`
-                : `Switch to light mode · ${realtimeStatus === "live" ? "Connected" : "Reconnecting"}`
-            }
+            onClick={(e) => handleToggleTheme(e.currentTarget)}
             aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
-            className="relative z-10 flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300/85 transition-colors hover:bg-white/10 hover:text-white"
+            className="group relative z-10 flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300/85 transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] hover:bg-white/10 hover:text-white active:scale-[0.96]"
           >
             {theme === "light" ? (
               <Sun className="h-[18px] w-[18px]" aria-hidden="true" />
             ) : (
               <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
             )}
+            <RailTooltip
+              label={theme === "light" ? "Dark Mode" : "Light Mode"}
+              hint={realtimeStatus === "live" ? "Live" : "Reconnecting"}
+              instant={instantRailTooltips}
+            />
           </button>
         </div>
       </aside>
@@ -303,7 +368,7 @@ export function AppShell({ children }: AppShellProps) {
               ))}
             </nav>
 
-            {/* Right Controls: Scope Indicator + Live Monitor + Account Popover */}
+            {/* Right Controls: Scope Indicator + Icon-Only Account Menu */}
             <div className="flex items-center gap-2.5">
               {hasScopeRestriction && (
                 <span
@@ -315,17 +380,7 @@ export function AppShell({ children }: AppShellProps) {
                 </span>
               )}
 
-              {can(PERMISSIONS.LIVE_MONITOR_VIEW) && (
-                <Link
-                  to="/live"
-                  className="inline-flex items-center gap-2 rounded-xl bg-[var(--navy)] px-4 py-2 text-xs font-semibold text-white transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--navy-hover)] active:scale-[0.97]"
-                >
-                  <Radio className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                  <span>Live Monitor</span>
-                </Link>
-              )}
-
-              {/* Account Popover Trigger */}
+              {/* Icon-Only Account Popover Trigger */}
               <div className="relative" ref={accountMenuRef}>
                 <button
                   type="button"
@@ -333,13 +388,10 @@ export function AppShell({ children }: AppShellProps) {
                   aria-expanded={accountOpen}
                   aria-haspopup="menu"
                   aria-label="Account menu"
-                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,border-color] duration-150 hover:border-[var(--gold)] active:scale-[0.97]"
+                  title={user.full_name}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] text-[var(--ink-primary)] transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[var(--gold)] hover:bg-[var(--surface-sand)] active:scale-[0.96]"
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[var(--navy)] text-[10px] font-bold text-[var(--gold)]">
-                    {initials}
-                  </span>
-                  <span className="hidden max-w-[110px] truncate sm:inline">{user.full_name}</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
+                  <UserIcon className="h-[18px] w-[18px]" aria-hidden="true" />
                 </button>
 
                 {accountOpen && (

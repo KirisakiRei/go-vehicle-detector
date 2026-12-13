@@ -1,4 +1,4 @@
-import { AlertTriangle, Building2, Camera, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, Camera, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { z } from "zod";
@@ -17,15 +17,15 @@ const createSiteSchema = z.object({
   code: z
     .string()
     .trim()
-    .min(2, "Site code must be at least 2 characters")
+    .min(2, "Location code must be at least 2 characters")
     .max(64)
     .regex(/^[a-z0-9-]+$/, "Use lowercase letters, numbers, and hyphens only"),
-  name: z.string().trim().min(2, "Site name must be at least 2 characters").max(120),
+  name: z.string().trim().min(2, "Location name must be at least 2 characters").max(120),
   location: z.string().trim().max(255),
 });
 
 const updateSiteSchema = z.object({
-  name: z.string().trim().min(2, "Site name must be at least 2 characters").max(120),
+  name: z.string().trim().min(2, "Location name must be at least 2 characters").max(120),
   location: z.string().trim().max(255),
 });
 
@@ -165,32 +165,32 @@ export function SitesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">Sites</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">Locations</h1>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Locations used to organize and group gate cameras.
+            Mall areas and parking zones used to organize and filter gate cameras.
           </p>
         </div>
 
         {canCreate && (
           <Button variant="primary" size="sm" onClick={openCreateModal}>
             <Plus className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-            Add Site
+            Add Location
           </Button>
         )}
       </div>
 
-      {isLoading && <LoadingState label="Loading sites..." />}
+      {isLoading && <LoadingState label="Loading locations..." />}
       {error && <ErrorBanner message={error.message} onRetry={() => void refetch()} />}
 
       {!isLoading && !error && (!data || data.items.length === 0) && (
         <EmptyState
-          title="No sites yet"
-          description="Add your first site to start grouping gate cameras."
+          title="No locations yet"
+          description="Add your first mall area or parking zone (e.g. Motorcycle Parking, Ojol Zone, Loading Dock) to group gate cameras."
           action={
             canCreate ? (
               <Button variant="gold" size="sm" onClick={openCreateModal}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Add Site
+                Add Location
               </Button>
             ) : undefined
           }
@@ -209,7 +209,7 @@ export function SitesPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--navy)] text-[var(--gold)]">
-                        <Building2 className="h-5 w-5" aria-hidden="true" />
+                        <MapPin className="h-5 w-5" aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
                         <h3 className="truncate text-sm font-bold text-[var(--ink-primary)]">
@@ -228,7 +228,7 @@ export function SitesPage() {
                             type="button"
                             onClick={() => openEditModal(site)}
                             aria-label={`Edit ${site.name}`}
-                            title="Edit site"
+                            title="Edit location"
                             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
                           >
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -239,7 +239,7 @@ export function SitesPage() {
                             type="button"
                             onClick={() => openDeleteModal(site)}
                             aria-label={`Delete ${site.name}`}
-                            title="Delete site"
+                            title="Delete location"
                             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--crimson-soft)] hover:text-[var(--crimson)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -251,7 +251,7 @@ export function SitesPage() {
 
                   <div className="mt-4 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
-                    <span className="truncate">{site.location || "No location specified"}</span>
+                    <span className="truncate">{site.location || "No area detail specified"}</span>
                   </div>
                 </div>
 
@@ -291,12 +291,12 @@ export function SitesPage() {
                   id="site-form-modal-title"
                   className="text-base font-bold tracking-tight text-[var(--ink-primary)]"
                 >
-                  {formModal.mode === "create" ? "Add Site" : "Edit Site"}
+                  {formModal.mode === "create" ? "Add Location" : "Edit Location"}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
                   {formModal.mode === "create"
-                    ? "Create a location to group your gate cameras."
-                    : "Update the site display name or location."}
+                    ? "Create a mall area or zone to group and filter gate cameras."
+                    : "Update the location name or area detail."}
                 </p>
               </div>
               <button
@@ -312,21 +312,21 @@ export function SitesPage() {
             <form onSubmit={handleFormSubmit} className="mt-5 space-y-4">
               <div>
                 <label htmlFor="site-name" className="ll-label">
-                  Display Name
+                  Location Name
                 </label>
                 <input
                   id="site-name"
                   autoFocus
                   value={name}
                   onChange={(e) => handleNameChange(e.target.value)}
-                  placeholder="Mall Central"
+                  placeholder="Motorcycle Parking B1"
                   className="ll-input mt-1.5"
                 />
               </div>
 
               <div>
                 <label htmlFor="site-code" className="ll-label">
-                  Site Code
+                  Location Code
                 </label>
                 {formModal.mode === "edit" ? (
                   <p className="mt-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-2 font-mono text-xs font-semibold text-[var(--ink-secondary)]">
@@ -340,7 +340,7 @@ export function SitesPage() {
                       setCodeTouched(true);
                       setCode(e.target.value);
                     }}
-                    placeholder="site-mall-central"
+                    placeholder="site-motorcycle-parking-b1"
                     className="ll-input mt-1.5 font-mono"
                   />
                 )}
@@ -348,13 +348,13 @@ export function SitesPage() {
 
               <div>
                 <label htmlFor="site-location" className="ll-label">
-                  Location
+                  Area / Floor
                 </label>
                 <input
                   id="site-location"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Medan"
+                  placeholder="Basement 1 · North Wing"
                   className="ll-input mt-1.5"
                 />
               </div>
@@ -373,7 +373,7 @@ export function SitesPage() {
                   {isSubmittingForm
                     ? "Saving..."
                     : formModal.mode === "create"
-                      ? "Create Site"
+                      ? "Create Location"
                       : "Save Changes"}
                 </Button>
               </div>
@@ -409,7 +409,7 @@ export function SitesPage() {
                       id="delete-site-title"
                       className="text-base font-bold text-[var(--ink-primary)]"
                     >
-                      Cannot Delete Site
+                      Cannot Delete Location
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
                       <strong className="text-[var(--ink-primary)]">{deleteTarget.name}</strong>{" "}
@@ -418,7 +418,7 @@ export function SitesPage() {
                         {assignedCamerasForDelete.length}{" "}
                         {assignedCamerasForDelete.length === 1 ? "camera" : "cameras"}
                       </strong>{" "}
-                      assigned to it. Remove or reassign those cameras before deleting this site.
+                      assigned to it. Remove or reassign those cameras before deleting this location.
                     </p>
                   </div>
                 </div>
@@ -483,7 +483,7 @@ export function SitesPage() {
                       Delete {deleteTarget.name}?
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
-                      Site{" "}
+                      Location{" "}
                       <span className="font-mono font-semibold text-[var(--ink-primary)]">
                         {deleteTarget.code}
                       </span>{" "}
@@ -528,7 +528,7 @@ export function SitesPage() {
                       });
                     }}
                   >
-                    {deleteSite.isPending ? "Deleting..." : "Delete Site"}
+                    {deleteSite.isPending ? "Deleting..." : "Delete Location"}
                   </Button>
                 </div>
               </>

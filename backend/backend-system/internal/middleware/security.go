@@ -102,8 +102,15 @@ func (rl *RateLimiter) Middleware() gin.HandlerFunc {
 		key := c.ClientIP()
 		allowed, retryAfter := rl.Allow(key, time.Now())
 		if !allowed {
-			c.Writer.Header().Set("Retry-After", fmt.Sprintf("%d", max(1, int(retryAfter.Seconds()))))
-			httpx.Error(c, http.StatusTooManyRequests, "RATE_LIMITED", "too many requests, please retry shortly", nil)
+			retrySec := max(1, int(retryAfter.Seconds()))
+			c.Writer.Header().Set("Retry-After", fmt.Sprintf("%d", retrySec))
+			httpx.Error(
+				c,
+				http.StatusTooManyRequests,
+				"RATE_LIMITED",
+				fmt.Sprintf("too many requests; try again in %d seconds", retrySec),
+				gin.H{"retry_after_seconds": retrySec},
+			)
 			c.Abort()
 			return
 		}

@@ -75,7 +75,7 @@ describe("EventsPage", () => {
     });
   });
 
-  it("exports directly without filters and offers filtered vs all scope when filters are active", async () => {
+  it("opens preview modal for PDF and Excel exports before triggering download", async () => {
     vi.spyOn(sitesApi, "list").mockResolvedValue({
       items: [],
       meta: { current_page: 1, per_page: 50, total_items: 0, total_pages: 0 },
@@ -97,31 +97,63 @@ describe("EventsPage", () => {
       ],
       meta: { current_page: 1, per_page: 10, total_items: 1, total_pages: 1 },
     });
+
+    const pdfBlob = new Blob(["%PDF-1.4 mock"], { type: "application/pdf" });
+    const fetchBlobSpy = vi
+      .spyOn(eventsApi, "fetchExportBlob")
+      .mockResolvedValue({ blob: pdfBlob, filename: "crossing-report-20261208.pdf" });
+    const triggerDownloadSpy = vi
+      .spyOn(eventsApi, "triggerBlobDownload")
+      .mockImplementation(() => undefined);
     const exportSpy = vi
       .spyOn(eventsApi, "exportReport")
-      .mockResolvedValue("crossing-report-20261208.pdf");
+      .mockResolvedValue("crossing-report-20261208.xlsx");
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue("blob:mock-pdf-preview");
+    URL.revokeObjectURL = vi.fn();
 
-    renderEventsPage();
+    try {
+      renderEventsPage();
 
-    expect(await screen.findByText("cam-vigi-c440")).toBeInTheDocument();
+      expect(await screen.findByText("cam-vigi-c440")).toBeInTheDocument();
 
-    // No filters active -> 1-click direct PDF export
-    fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
-    await waitFor(() => {
-      expect(exportSpy).toHaveBeenCalledWith({ format: "pdf" });
-    });
+      // 1. Click Export PDF -> opens preview modal first (does not download immediately)
+      fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
+      expect(await screen.findByText("PDF Report Preview")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(fetchBlobSpy).toHaveBeenCalledWith({ format: "pdf" }, expect.any(AbortSignal));
+      });
+      expect(triggerDownloadSpy).not.toHaveBeenCalled();
 
-    // Activate a filter -> button opens scope menu (Filtered vs All)
-    fireEvent.change(screen.getByLabelText("Filter by direction"), { target: { value: "in" } });
-    expect(await screen.findByText("cam-vigi-c440")).toBeInTheDocument();
+      // Confirm download inside preview modal reuses previewed PDF blob
+      const downloadPdfBtn = await screen.findByRole("button", { name: /Download PDF/i });
+      await waitFor(() => expect(downloadPdfBtn).not.toBeDisabled());
+      fireEvent.click(downloadPdfBtn);
+      expect(triggerDownloadSpy).toHaveBeenCalledWith(pdfBlob, "crossing-report-20261208.pdf");
 
-    fireEvent.click(screen.getByRole("button", { name: /Export Excel/i }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Filtered Data/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
 
-    await waitFor(() => {
-      expect(exportSpy).toHaveBeenLastCalledWith(
-        expect.objectContaining({ format: "xlsx", direction: "in" }),
-      );
-    });
+      // 2. Activate filter -> click Export Excel -> opens spreadsheet preview with scope toggle
+      fireEvent.change(screen.getByLabelText("Filter by direction"), { target: { value: "in" } });
+      expect(await screen.findByText("cam-vigi-c440")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /Export Excel/i }));
+      expect(await screen.findByText("Excel Spreadsheet Preview")).toBeInTheDocument();
+      expect(exportSpy).not.toHaveBeenCalled();
+
+      const downloadExcelBtn = await screen.findByRole("button", { name: /Download Excel/i });
+      await waitFor(() => expect(downloadExcelBtn).not.toBeDisabled());
+      fireEvent.click(downloadExcelBtn);
+
+      await waitFor(() => {
+        expect(exportSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ format: "xlsx", direction: "in" }),
+        );
+      });
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
   });
 });

@@ -311,7 +311,7 @@ export function CamerasPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">Site</dt>
+                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">Location</dt>
                       <dd className="mt-0.5 truncate font-mono font-medium text-[var(--ink-secondary)]">
                         {cam.site_id}
                       </dd>
@@ -356,42 +356,48 @@ export function CamerasPage() {
           </div>
         )}
 
-      {/* Light Luxury Modal: Add Camera with LAN Discovery & Auto Relay Setup */}
+      {/* Right Slide-Over Drawer: Add Camera with LAN Discovery & Auto Relay Setup */}
       {showCreateModal && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="register-camera-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#152850]/35 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex justify-end bg-[#0b1324]/45 backdrop-blur-[2px]"
           onClick={() => setShowCreateModal(false)}
         >
-          <Card className="max-h-[90vh] w-full max-w-xl overflow-y-auto p-6">
-            <div onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h2
-                    id="register-camera-title"
-                    className="text-lg font-bold tracking-tight text-[var(--ink-primary)]"
-                  >
-                    Add Camera
-                  </h2>
-                  <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                    Scan your local network or paste the camera RTSP address. Stream relay and
-                    detection start automatically.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  aria-label="Close modal"
-                  className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
+          <aside
+            className="relative flex h-full w-full max-w-[560px] flex-col border-l border-[var(--border-card)] bg-[var(--surface-card)] shadow-2xl"
+            style={{ animation: "drawerSlideInRight 260ms var(--ease-drawer) both" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Sticky Header */}
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--border-card)] px-6 py-4">
+              <div>
+                <h2
+                  id="register-camera-title"
+                  className="text-base font-bold tracking-tight text-[var(--ink-primary)]"
                 >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+                  Add Camera
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  Scan your local network or paste the camera RTSP address. Stream relay and
+                  detection start automatically.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(false)}
+                aria-label="Close drawer"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
 
+            {/* Scrollable Body */}
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
               {/* LAN ONVIF Discovery Strip */}
-              <div className="mt-4 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3.5">
+              <div className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold text-[var(--ink-primary)]">
@@ -461,10 +467,10 @@ export function CamerasPage() {
                 )}
               </div>
 
-              <form onSubmit={handleCreate} className="mt-4 grid gap-4 sm:grid-cols-2">
+              <form id="add-camera-form" onSubmit={handleCreate} className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="cam-site" className="ll-label">
-                    Site
+                    Location
                   </label>
                   <select
                     id="cam-site"
@@ -472,7 +478,7 @@ export function CamerasPage() {
                     onChange={(e) => setSiteId(e.target.value)}
                     className="ll-input mt-1.5"
                   >
-                    <option value="">Select site</option>
+                    <option value="">Select location</option>
                     {sites.map((site) => (
                       <option key={site.id} value={site.code}>
                         {site.name}
@@ -675,22 +681,23 @@ export function CamerasPage() {
                 </div>
 
                 {formError && (
-                  <p className="text-xs font-semibold text-[var(--crimson)] sm:col-span-2">
+                  <p role="alert" className="text-xs font-semibold text-[var(--crimson)] sm:col-span-2">
                     {formError}
                   </p>
                 )}
-
-                <div className="mt-1 flex items-center justify-end gap-2.5 sm:col-span-2">
-                  <Button variant="secondary" onClick={() => setShowCreateModal(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" disabled={createCamera.isPending}>
-                    {createCamera.isPending ? "Saving..." : "Save & Calibrate"}
-                  </Button>
-                </div>
               </form>
             </div>
-          </Card>
+
+            {/* Sticky Footer */}
+            <div className="flex items-center justify-end gap-2.5 border-t border-[var(--border-card)] bg-[var(--surface-input)]/70 px-6 py-4">
+              <Button type="button" variant="secondary" onClick={() => setShowCreateModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" form="add-camera-form" disabled={createCamera.isPending}>
+                {createCamera.isPending ? "Saving..." : "Save & Calibrate"}
+              </Button>
+            </div>
+          </aside>
         </div>
       )}
 

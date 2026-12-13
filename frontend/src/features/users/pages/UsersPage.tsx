@@ -63,8 +63,8 @@ const PERMISSION_MATRIX: MatrixModuleRow[] = [
     delete: PERMISSIONS.CAMERAS_DELETE,
   },
   {
-    module: "Sites",
-    description: "Mall / building site registry and metadata",
+    module: "Locations",
+    description: "Mall areas, zones, and parking locations",
     view: PERMISSIONS.SITES_VIEW,
     create: PERMISSIONS.SITES_CREATE,
     edit: PERMISSIONS.SITES_EDIT,
@@ -433,13 +433,13 @@ export function UsersPage() {
                         <td className="px-4 py-3.5">
                           {isUnrestricted ? (
                             <span className="text-xs text-[var(--ink-secondary)]">
-                              All Sites · All Gates
+                              All Locations · All Gates
                             </span>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5">
                               {siteScopes.length === 0 ? (
                                 <span className="rounded-md border border-[var(--border-card)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)]">
-                                  All Sites
+                                  All Locations
                                 </span>
                               ) : (
                                 siteScopes.map((code) => (
@@ -1030,7 +1030,7 @@ function UserFormDrawer({ open, user, roles, sites, onClose, onSaved }: UserForm
     setError(null);
 
     if (!allSites && selectedSiteCodes.length === 0) {
-      setError("Select at least one site or switch Site Scope back to All Sites.");
+      setError("Select at least one location or switch Location Scope back to All Locations.");
       return;
     }
     if (!allGates && selectedGateTypes.length === 0) {
@@ -1194,18 +1194,18 @@ function UserFormDrawer({ open, user, roles, sites, onClose, onSaved }: UserForm
 
             <div className="border-t border-[var(--border-card)] pt-4">
               <div className="text-xs font-bold text-[var(--ink-primary)]">
-                Visibility Scope (Site &amp; Gate Isolation)
+                Visibility Scope (Location &amp; Gate Isolation)
               </div>
               {isSuperAdminRole ? (
                 <p className="mt-2 rounded-xl bg-[var(--surface-sand)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]">
-                  Super Admin accounts always have unrestricted visibility across all sites and gate types.
+                  Super Admin accounts always have unrestricted visibility across all locations and gate types.
                 </p>
               ) : (
                 <div className="mt-3 space-y-4">
                   <div>
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-[var(--ink-primary)]">
-                        Allowed Sites
+                        Allowed Locations
                       </span>
                       <button
                         type="button"
@@ -1218,12 +1218,12 @@ function UserFormDrawer({ open, user, roles, sites, onClose, onSaved }: UserForm
                         }}
                         className="text-xs font-semibold text-[var(--navy)] underline-offset-2 hover:underline dark:text-[var(--gold)]"
                       >
-                        {allSites ? "Restrict to specific sites" : "Allow all sites"}
+                        {allSites ? "Restrict to specific locations" : "Allow all locations"}
                       </button>
                     </div>
                     {allSites ? (
                       <div className="mt-2 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-2 text-xs text-[var(--ink-secondary)]">
-                        All sites visible ({sites.length} registered)
+                        All locations visible ({sites.length} registered)
                       </div>
                     ) : (
                       <div className="mt-2 flex flex-wrap gap-2">
@@ -1247,7 +1247,7 @@ function UserFormDrawer({ open, user, roles, sites, onClose, onSaved }: UserForm
                           );
                         })}
                         {sites.length === 0 && (
-                          <span className="text-xs text-[var(--ink-muted)]">No sites registered yet.</span>
+                          <span className="text-xs text-[var(--ink-muted)]">No locations registered yet.</span>
                         )}
                       </div>
                     )}
@@ -1303,7 +1303,7 @@ function UserFormDrawer({ open, user, roles, sites, onClose, onSaved }: UserForm
 
                   <div className="rounded-xl bg-[var(--surface-sand)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ink-secondary)]">
                     <span className="font-semibold text-[var(--ink-primary)]">Effective scope: </span>
-                    {allSites ? "All sites" : `${selectedSiteCodes.length} selected site(s)`} ·{" "}
+                    {allSites ? "All locations" : `${selectedSiteCodes.length} selected location(s)`} ·{" "}
                     {allGates
                       ? "All gate types"
                       : selectedGateTypes.map(formatGateLabel).join(", ") || "None selected"}

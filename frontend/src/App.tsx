@@ -2,6 +2,7 @@ import { ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
+import { Toaster } from "./components/ui/Toast";
 import { AuthGate, useAuth } from "./features/auth/AuthGate";
 import { PERMISSIONS, type Permission } from "./features/auth/authTypes";
 import { CameraCalibrationPage } from "./features/cameras/pages/CameraCalibrationPage";
@@ -82,6 +83,7 @@ function HomeRoute() {
 export function App() {
   return (
     <BrowserRouter>
+      <Toaster />
       <AuthGate>
         <AppShell>
           <Routes>

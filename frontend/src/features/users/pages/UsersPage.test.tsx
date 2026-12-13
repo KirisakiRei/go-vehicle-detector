@@ -115,6 +115,6 @@ describe("UsersPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /New User/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText("Create User Account")).toBeInTheDocument();
-    expect(screen.getByText(/Visibility Scope \(Site & Gate Isolation\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Visibility Scope \(Location & Gate Isolation\)/i)).toBeInTheDocument();
   });
 });

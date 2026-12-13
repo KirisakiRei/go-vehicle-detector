@@ -48,7 +48,10 @@ export const eventsApi = {
     });
   },
 
-  async exportReport(params: ExportCrossingEventsParams = {}): Promise<string> {
+  async fetchExportBlob(
+    params: ExportCrossingEventsParams = {},
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; filename: string }> {
     const format: ExportFormat = params.format ?? "xlsx";
     const search = new URLSearchParams();
     search.set("format", format);
@@ -73,6 +76,7 @@ export const eventsApi = {
       {
         method: "GET",
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal,
       },
     );
 
@@ -91,6 +95,10 @@ export const eventsApi = {
 
     const blob = await response.blob();
     const filename = extractFilename(response.headers.get("Content-Disposition"), format);
+    return { blob, filename };
+  },
+
+  triggerBlobDownload(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -99,7 +107,11 @@ export const eventsApi = {
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
+  },
 
+  async exportReport(params: ExportCrossingEventsParams = {}): Promise<string> {
+    const { blob, filename } = await eventsApi.fetchExportBlob(params);
+    eventsApi.triggerBlobDownload(blob, filename);
     return filename;
   },
 };

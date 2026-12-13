@@ -1,6 +1,7 @@
 /* hallmark v2.0.0 | theme: light-luxury-navy-gold (by request) | genre: modern-minimal | scope: app */
 /* critique: Light Luxury (#152850 & #C9A25F) operational console with slim curved rail, warm hairline cards, and 100% live Go-Detector telemetry */
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @layer base {
   :root {
@@ -235,6 +236,37 @@
     opacity: 1;
     transform: scale(1);
   }
+}
+
+@keyframes charBreath {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.92;
+  }
+  8% {
+    transform: translateY(-3.5px);
+    opacity: 1;
+  }
+  20% {
+    transform: translateY(0);
+    opacity: 0.92;
+  }
+}
+
+/* Crisp circular clip-path reveal for View Transitions theme switch */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
