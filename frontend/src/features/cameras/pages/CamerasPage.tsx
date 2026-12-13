@@ -24,6 +24,8 @@ import { buildSourceRtspUrl } from "../../../lib/rtsp";
 import type { Camera, DirectionMode, DiscoveredCamera, GateType } from "../../../types/domain";
 import { useSites } from "../../sites/hooks/useSites";
 import { CameraStatusBadge } from "../components/CameraStatusBadge";
+import { useAuth } from "../../auth/AuthGate";
+import { PERMISSIONS } from "../../auth/authTypes";
 import {
   useCameras,
   useCreateCamera,
@@ -61,6 +63,10 @@ function slugifyCameraId(rawName: string): string {
 
 export function CamerasPage() {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  const canCreate = can(PERMISSIONS.CAMERAS_CREATE);
+  const canEdit = can(PERMISSIONS.CAMERAS_EDIT);
+  const canDelete = can(PERMISSIONS.CAMERAS_DELETE);
   const sitesQuery = useSites();
   const camerasQuery = useCameras();
   const createCamera = useCreateCamera();
@@ -231,10 +237,12 @@ export function CamerasPage() {
             Manage gate cameras, stream links, and counting zones.
           </p>
         </div>
-        <Button onClick={handleOpenCreateModal}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add Camera
-        </Button>
+        {canCreate && (
+          <Button onClick={handleOpenCreateModal}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add Camera
+          </Button>
+        )}
       </div>
 
       {camerasQuery.isLoading && <LoadingState label="Loading cameras..." />}
@@ -251,10 +259,12 @@ export function CamerasPage() {
             title="No cameras added yet"
             description="Create a site first, then add a camera to configure its counting zone."
             action={
-              <Button variant="gold" onClick={handleOpenCreateModal}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Add First Camera
-              </Button>
+              canCreate ? (
+                <Button variant="gold" onClick={handleOpenCreateModal}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Add Camera
+                </Button>
+              ) : undefined
             }
           />
         )}
@@ -318,24 +328,28 @@ export function CamerasPage() {
                       <Radio className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
                       Live
                     </Link>
-                    <Link
-                      to={`/cameras/${encodeURIComponent(cam.camera_id)}/calibrate`}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand-hover)]"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                      Calibrate
-                    </Link>
+                    {canEdit && (
+                      <Link
+                        to={`/cameras/${encodeURIComponent(cam.camera_id)}/calibrate`}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand-hover)]"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                        Calibrate
+                      </Link>
+                    )}
                   </div>
 
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Delete ${cam.name}`}
-                    disabled={deleteCamera.isPending}
-                    onClick={() => setDeleteTarget(cam)}
-                  >
-                    <Trash2 className="h-4 w-4 text-[var(--crimson)]" aria-hidden="true" />
-                  </Button>
+                  {canDelete && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Delete ${cam.name}`}
+                      disabled={deleteCamera.isPending}
+                      onClick={() => setDeleteTarget(cam)}
+                    >
+                      <Trash2 className="h-4 w-4 text-[var(--crimson)]" aria-hidden="true" />
+                    </Button>
+                  )}
                 </div>
               </Card>
             ))}

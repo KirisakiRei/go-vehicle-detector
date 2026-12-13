@@ -1,6 +1,9 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { ShieldAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
-import { AuthGate } from "./features/auth/AuthGate";
+import { AuthGate, useAuth } from "./features/auth/AuthGate";
+import { PERMISSIONS, type Permission } from "./features/auth/authTypes";
 import { CameraCalibrationPage } from "./features/cameras/pages/CameraCalibrationPage";
 import { CamerasPage } from "./features/cameras/pages/CamerasPage";
 import { LiveMonitoringPage } from "./features/cameras/pages/LiveMonitoringPage";
@@ -9,6 +12,72 @@ import { EventsPage } from "./features/events/pages/EventsPage";
 import { VideoLabPage } from "./features/lab/pages/VideoLabPage";
 import { SitesPage } from "./features/sites/pages/SitesPage";
 import { SystemMonitoringPage } from "./features/system/pages/SystemMonitoringPage";
+import { UsersPage } from "./features/users/pages/UsersPage";
+
+const ROUTE_PRIORITY: { path: string; permission: Permission }[] = [
+  { path: "/", permission: PERMISSIONS.DASHBOARD_VIEW },
+  { path: "/live", permission: PERMISSIONS.LIVE_MONITOR_VIEW },
+  { path: "/events", permission: PERMISSIONS.EVENTS_VIEW },
+  { path: "/cameras", permission: PERMISSIONS.CAMERAS_VIEW },
+  { path: "/sites", permission: PERMISSIONS.SITES_VIEW },
+  { path: "/system", permission: PERMISSIONS.SYSTEM_VIEW },
+  { path: "/users", permission: PERMISSIONS.USERS_VIEW },
+  { path: "/lab", permission: PERMISSIONS.VIDEO_LAB_VIEW },
+];
+
+function useFirstAllowedRoute(): string {
+  const { can } = useAuth();
+  return ROUTE_PRIORITY.find((r) => can(r.permission))?.path ?? "/";
+}
+
+function ProtectedRoute({
+  permission,
+  children,
+}: {
+  permission: Permission;
+  children: ReactNode;
+}) {
+  const { can } = useAuth();
+  const fallback = useFirstAllowedRoute();
+
+  if (can(permission)) {
+    return <>{children}</>;
+  }
+
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center justify-center rounded-3xl border border-[var(--border-card)] bg-[var(--surface-card)] px-6 py-12 text-center shadow-[var(--shadow-card)]">
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--amber-soft)] text-[var(--amber)]">
+        <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+      </div>
+      <h1 className="mt-4 text-lg font-bold text-[var(--ink-primary)]">Access Restricted</h1>
+      <p className="mt-1.5 text-sm text-[var(--ink-secondary)]">
+        Your role does not include permission to open this module. Contact an administrator if you
+        need access.
+      </p>
+      {fallback !== window.location.pathname && (
+        <Link
+          to={fallback}
+          className="mt-5 inline-flex items-center rounded-xl bg-[var(--navy)] px-4 py-2 text-xs font-semibold text-white transition-[transform,background-color] duration-150 hover:bg-[var(--navy-hover)] active:scale-[0.97]"
+        >
+          Go to Permitted Workspace
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function HomeRoute() {
+  const { can } = useAuth();
+  const fallback = useFirstAllowedRoute();
+  if (!can(PERMISSIONS.DASHBOARD_VIEW) && fallback !== "/") {
+    return <Navigate to={fallback} replace />;
+  }
+  return (
+    <ProtectedRoute permission={PERMISSIONS.DASHBOARD_VIEW}>
+      <DashboardPage />
+    </ProtectedRoute>
+  );
+}
 
 export function App() {
   return (
@@ -16,14 +85,71 @@ export function App() {
       <AuthGate>
         <AppShell>
           <Routes>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/live" element={<LiveMonitoringPage />} />
-            <Route path="/cameras" element={<CamerasPage />} />
-            <Route path="/cameras/:cameraId/calibrate" element={<CameraCalibrationPage />} />
-            <Route path="/events" element={<EventsPage />} />
-            <Route path="/sites" element={<SitesPage />} />
-            <Route path="/system" element={<SystemMonitoringPage />} />
-            <Route path="/lab" element={<VideoLabPage />} />
+            <Route path="/" element={<HomeRoute />} />
+            <Route
+              path="/live"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.LIVE_MONITOR_VIEW}>
+                  <LiveMonitoringPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/cameras"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.CAMERAS_VIEW}>
+                  <CamerasPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/cameras/:cameraId/calibrate"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.CAMERAS_EDIT}>
+                  <CameraCalibrationPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/events"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.EVENTS_VIEW}>
+                  <EventsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/sites"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.SITES_VIEW}>
+                  <SitesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/system"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.SYSTEM_VIEW}>
+                  <SystemMonitoringPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/users"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.USERS_VIEW}>
+                  <UsersPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/lab"
+              element={
+                <ProtectedRoute permission={PERMISSIONS.VIDEO_LAB_VIEW}>
+                  <VideoLabPage />
+                </ProtectedRoute>
+              }
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </AppShell>

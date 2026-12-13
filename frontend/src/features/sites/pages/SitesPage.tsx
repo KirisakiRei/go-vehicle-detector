@@ -8,6 +8,8 @@ import { Card } from "../../../components/ui/Card";
 import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
 import { formatLocalDateTime } from "../../../lib/format";
 import type { Camera as CameraItem, Site } from "../../../types/domain";
+import { useAuth } from "../../auth/AuthGate";
+import { PERMISSIONS } from "../../auth/authTypes";
 import { useCameras } from "../../cameras/hooks/useCameras";
 import { useCreateSite, useDeleteSite, useSites, useUpdateSite } from "../hooks/useSites";
 
@@ -40,6 +42,10 @@ function slugifySiteCode(name: string): string {
 type SiteFormModalState = { mode: "create" } | { mode: "edit"; site: Site } | null;
 
 export function SitesPage() {
+  const { can } = useAuth();
+  const canCreate = can(PERMISSIONS.SITES_CREATE);
+  const canEdit = can(PERMISSIONS.SITES_EDIT);
+  const canDelete = can(PERMISSIONS.SITES_DELETE);
   const { data, isLoading, error, refetch } = useSites();
   const camerasQuery = useCameras({ per_page: 100 });
   const createSite = useCreateSite();
@@ -165,10 +171,12 @@ export function SitesPage() {
           </p>
         </div>
 
-        <Button variant="primary" size="sm" onClick={openCreateModal}>
-          <Plus className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-          Add Site
-        </Button>
+        {canCreate && (
+          <Button variant="primary" size="sm" onClick={openCreateModal}>
+            <Plus className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
+            Add Site
+          </Button>
+        )}
       </div>
 
       {isLoading && <LoadingState label="Loading sites..." />}
@@ -179,10 +187,12 @@ export function SitesPage() {
           title="No sites yet"
           description="Add your first site to start grouping gate cameras."
           action={
-            <Button variant="gold" size="sm" onClick={openCreateModal}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add Site
-            </Button>
+            canCreate ? (
+              <Button variant="gold" size="sm" onClick={openCreateModal}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add Site
+              </Button>
+            ) : undefined
           }
         />
       )}
@@ -211,26 +221,32 @@ export function SitesPage() {
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(site)}
-                        aria-label={`Edit ${site.name}`}
-                        title="Edit site"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
-                      >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDeleteModal(site)}
-                        aria-label={`Delete ${site.name}`}
-                        title="Delete site"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--crimson-soft)] hover:text-[var(--crimson)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {(canEdit || canDelete) && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(site)}
+                            aria-label={`Edit ${site.name}`}
+                            title="Edit site"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => openDeleteModal(site)}
+                            aria-label={`Delete ${site.name}`}
+                            title="Delete site"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--crimson-soft)] hover:text-[var(--crimson)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-4 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">

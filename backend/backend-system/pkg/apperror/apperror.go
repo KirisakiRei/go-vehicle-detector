@@ -72,6 +72,24 @@ func NewConflict(message string, details any) *AppError {
 	}
 }
 
+func NewForbidden(message string) *AppError {
+	return &AppError{
+		Code:    "FORBIDDEN",
+		Message: message,
+		Status:  http.StatusForbidden,
+	}
+}
+
+func NewValidation(message string, details any) *AppError {
+	return &AppError{
+		Code:    "VALIDATION_ERROR",
+		Message: message,
+		Status:  http.StatusBadRequest,
+		Details: details,
+		Err:     ErrBadRequest,
+	}
+}
+
 // MapHTTPStatus maps domain errors to HTTP status code and machine-readable error code.
 func MapHTTPStatus(err error) (int, string) {
 	if err == nil {

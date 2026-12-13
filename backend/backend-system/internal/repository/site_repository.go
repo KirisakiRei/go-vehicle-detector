@@ -59,6 +59,9 @@ func (r *gormSiteRepository) Create(ctx context.Context, site *model.Site) error
 func (r *gormSiteRepository) FindByIdentifier(ctx context.Context, identifier string) (*model.Site, error) {
 	var site model.Site
 	query := r.db.WithContext(ctx)
+	if scope := model.AccessScopeFromContext(ctx); len(scope.SiteCodes) > 0 {
+		query = query.Where("code IN ?", scope.SiteCodes)
+	}
 
 	if parsedID, err := uuid.Parse(identifier); err == nil {
 		query = query.Where("id = ?", parsedID)
@@ -78,6 +81,9 @@ func (r *gormSiteRepository) FindByIdentifier(ctx context.Context, identifier st
 
 func (r *gormSiteRepository) List(ctx context.Context, filter SiteListFilter) ([]model.Site, int64, error) {
 	base := r.db.WithContext(ctx).Model(&model.Site{})
+	if scope := model.AccessScopeFromContext(ctx); len(scope.SiteCodes) > 0 {
+		base = base.Where("code IN ?", scope.SiteCodes)
+	}
 
 	search := strings.TrimSpace(filter.Search)
 	if search != "" {

@@ -23,6 +23,8 @@ import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { SnapshotLightbox, type LightboxItem } from "../../../components/ui/SnapshotLightbox";
 import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { useAuth } from "../../auth/AuthGate";
+import { PERMISSIONS } from "../../auth/authTypes";
 import { cn } from "../../../lib/cn";
 import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
 import { resolveDirectionMode, validateCalibrationGeometry } from "../../../lib/geometry";
@@ -95,6 +97,9 @@ function videoAssetKey(asset: LabVideoAsset): string {
 }
 
 export function VideoLabPage() {
+  const { can } = useAuth();
+  const canCreateLab = can(PERMISSIONS.VIDEO_LAB_CREATE);
+  const canDeleteLab = can(PERMISSIONS.VIDEO_LAB_DELETE);
   const queryClient = useQueryClient();
   const videosQuery = useLabVideos();
   const runsQuery = useLabRuns();
@@ -461,7 +466,7 @@ export function VideoLabPage() {
                 )}
               </select>
 
-              {selectedVideo?.source === "uploaded" && (
+              {canDeleteLab && selectedVideo?.source === "uploaded" && (
                 <button
                   type="button"
                   title="Delete uploaded video"
@@ -475,22 +480,24 @@ export function VideoLabPage() {
               )}
             </div>
 
-            <label
-              className={cn(
-                "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand)] active:scale-[0.97]",
-                uploadPercent !== null && "pointer-events-none opacity-65",
-              )}
-            >
-              <Upload className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-              <span>{uploadPercent !== null ? `Uploading ${uploadPercent}%` : "Upload MP4"}</span>
-              <input
-                type="file"
-                accept=".mp4,.mov,.mkv,.avi,video/mp4"
-                onChange={(e) => void handleUploadFile(e)}
-                disabled={uploadPercent !== null}
-                className="sr-only"
-              />
-            </label>
+            {canCreateLab && (
+              <label
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand)] active:scale-[0.97]",
+                  uploadPercent !== null && "pointer-events-none opacity-65",
+                )}
+              >
+                <Upload className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
+                <span>{uploadPercent !== null ? `Uploading ${uploadPercent}%` : "Upload MP4"}</span>
+                <input
+                  type="file"
+                  accept=".mp4,.mov,.mkv,.avi,video/mp4"
+                  onChange={(e) => void handleUploadFile(e)}
+                  disabled={uploadPercent !== null}
+                  className="sr-only"
+                />
+              </label>
+            )}
           </div>
 
           {uploadPercent !== null && (
@@ -684,27 +691,29 @@ export function VideoLabPage() {
             </label>
           </div>
 
-          <div className="space-y-2.5 border-t border-[var(--border-card)] pt-4">
-            <Button
-              type="button"
-              onClick={handleStartRun}
-              disabled={!selectedVideo || startRun.isPending || uploadPercent !== null}
-              className="w-full justify-center py-2.5"
-            >
-              {startRun.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin text-[var(--gold)]" aria-hidden="true" />
-              ) : (
-                <Play className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-              )}
-              <span>
-                {startRun.isPending
-                  ? "Starting Analysis..."
-                  : duration > 0 && (trimStart > 0.1 || trimEnd < duration - 0.1)
-                    ? `Run Analysis (${formatVideoTime(trimEnd - trimStart)} clip)`
-                    : "Run Analysis"}
-              </span>
-            </Button>
-          </div>
+          {canCreateLab && (
+            <div className="space-y-2.5 border-t border-[var(--border-card)] pt-4">
+              <Button
+                type="button"
+                onClick={handleStartRun}
+                disabled={!selectedVideo || startRun.isPending || uploadPercent !== null}
+                className="w-full justify-center py-2.5"
+              >
+                {startRun.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--gold)]" aria-hidden="true" />
+                ) : (
+                  <Play className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
+                )}
+                <span>
+                  {startRun.isPending
+                    ? "Starting Analysis..."
+                    : duration > 0 && (trimStart > 0.1 || trimEnd < duration - 0.1)
+                      ? `Run Analysis (${formatVideoTime(trimEnd - trimStart)} clip)`
+                      : "Run Analysis"}
+                </span>
+              </Button>
+            </div>
+          )}
         </Card>
       </div>
 
@@ -800,16 +809,18 @@ export function VideoLabPage() {
                     Load Config
                   </Button>
                   {isRunningActive ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={cancelRun.isPending}
-                      onClick={() => cancelRun.mutate(activeRun.run_id)}
-                    >
-                      <Square className="h-3.5 w-3.5 text-[var(--crimson)]" aria-hidden="true" />
-                      Cancel
-                    </Button>
-                  ) : (
+                    canCreateLab ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={cancelRun.isPending}
+                        onClick={() => cancelRun.mutate(activeRun.run_id)}
+                      >
+                        <Square className="h-3.5 w-3.5 text-[var(--crimson)]" aria-hidden="true" />
+                        Cancel
+                      </Button>
+                    ) : null
+                  ) : canDeleteLab ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -823,7 +834,7 @@ export function VideoLabPage() {
                       <Trash2 className="h-3.5 w-3.5 text-[var(--crimson)]" aria-hidden="true" />
                       Delete Run
                     </Button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 

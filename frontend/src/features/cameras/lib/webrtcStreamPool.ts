@@ -6,7 +6,9 @@ const INITIAL_RETRY_MS = 2000;
 const MAX_RETRY_MS = 15000;
 const STALL_GRACE_MS = 4000;
 const CONNECT_TIMEOUT_MS = 10000;
-const IDLE_KEEPALIVE_MS = 5 * 60 * 1000;
+const SINGLE_IDLE_KEEPALIVE_MS = 5 * 60 * 1000;
+const MULTI_IDLE_KEEPALIVE_MS = 10 * 1000;
+const MAX_CONCURRENT_SESSIONS = 16;
 
 interface PooledSession {
   url: string;
@@ -24,7 +26,7 @@ interface PooledSession {
   onNetworkOrTabResume: () => void;
 }
 
-let activeSession: PooledSession | null = null;
+const sessions = new Map<string, PooledSession>();
 let beforeUnloadRegistered = false;
 
 function notify(session: PooledSession) {
@@ -95,8 +97,8 @@ function destroySession(session: PooledSession) {
   }
   teardownPeer(session);
   session.listeners.clear();
-  if (activeSession === session) {
-    activeSession = null;
+  if (sessions.get(session.url) === session) {
+    sessions.delete(session.url);
   }
 }
 
@@ -281,15 +283,35 @@ export function peekStreamState(webrtcUrl: string): StreamState {
   if (!trimmed) {
     return "idle";
   }
-  if (activeSession && !activeSession.destroyed && activeSession.url === trimmed) {
-    return activeSession.state;
+  const existing = sessions.get(trimmed);
+  if (existing && !existing.destroyed) {
+    return existing.state;
   }
   return "connecting";
 }
 
+function evictIfNeeded() {
+  if (sessions.size < MAX_CONCURRENT_SESSIONS) {
+    return;
+  }
+  // Prefer evicting idle sessions first so active grid tiles stay live.
+  for (const candidate of sessions.values()) {
+    if (candidate.listeners.size === 0) {
+      destroySession(candidate);
+      if (sessions.size < MAX_CONCURRENT_SESSIONS) {
+        return;
+      }
+    }
+  }
+  const oldest = sessions.values().next().value;
+  if (oldest) {
+    destroySession(oldest);
+  }
+}
+
 /**
- * Keeps a single active WebRTC WHEP session warm across route transitions so returning
- * to Dashboard or Live Monitor displays the live video immediately without renegotiating.
+ * Multi-stream WebRTC WHEP pool (up to 16 concurrent channels for CCTV matrix wall)
+ * that keeps streams warm across quick route/focus transitions and cleans up idle peers.
  */
 export function acquireStreamSession(webrtcUrl: string, listener: StreamListener): () => void {
   const trimmed = webrtcUrl.trim();
@@ -298,13 +320,11 @@ export function acquireStreamSession(webrtcUrl: string, listener: StreamListener
     return () => {};
   }
 
-  let session = activeSession;
-  if (!session || session.destroyed || session.url !== trimmed) {
-    if (session) {
-      destroySession(session);
-    }
+  let session = sessions.get(trimmed);
+  if (!session || session.destroyed) {
+    evictIfNeeded();
     session = createSession(trimmed);
-    activeSession = session;
+    sessions.set(trimmed, session);
     session.listeners.add(listener);
     listener(session.state, session.stream);
     void connectSession(session);
@@ -317,24 +337,27 @@ export function acquireStreamSession(webrtcUrl: string, listener: StreamListener
     listener(session.state, session.stream);
   }
 
+  const activeRef = session;
   return () => {
-    if (!session || session.destroyed) {
+    if (activeRef.destroyed) {
       return;
     }
-    session.listeners.delete(listener);
-    if (session.listeners.size === 0 && session.idleTimer === null) {
-      session.idleTimer = window.setTimeout(() => {
-        session.idleTimer = null;
-        if (session.listeners.size === 0) {
-          destroySession(session);
+    activeRef.listeners.delete(listener);
+    if (activeRef.listeners.size === 0 && activeRef.idleTimer === null) {
+      const keepaliveMs =
+        sessions.size > 1 ? MULTI_IDLE_KEEPALIVE_MS : SINGLE_IDLE_KEEPALIVE_MS;
+      activeRef.idleTimer = window.setTimeout(() => {
+        activeRef.idleTimer = null;
+        if (activeRef.listeners.size === 0) {
+          destroySession(activeRef);
         }
-      }, IDLE_KEEPALIVE_MS);
+      }, keepaliveMs);
     }
   };
 }
 
 export function releaseStreamPool() {
-  if (activeSession) {
-    destroySession(activeSession);
+  for (const session of Array.from(sessions.values())) {
+    destroySession(session);
   }
 }

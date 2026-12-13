@@ -149,7 +149,7 @@ describe("LiveMonitoringPage", () => {
       meta: { current_page: 1, per_page: 12, total_items: 1, total_pages: 1 },
     });
 
-    renderLivePage();
+    renderLivePage("/live?camera=cam-vigi-c440");
 
     expect(await screen.findByRole("heading", { name: "Live Monitor" })).toBeInTheDocument();
     expect(
@@ -211,7 +211,7 @@ describe("LiveMonitoringPage", () => {
       meta: { current_page: 1, per_page: 12, total_items: 0, total_pages: 0 },
     });
 
-    renderLivePage();
+    renderLivePage("/live?camera=cam-1");
 
     expect(await screen.findByRole("tab", { name: /Gate 1 Entry/i })).toHaveAttribute(
       "aria-selected",
@@ -240,6 +240,125 @@ describe("LiveMonitoringPage", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it("auto-sizes multi-view wall: 4 cams -> 2x2 (no placeholders), 6 cams -> 4x2 (2 placeholders), and click-to-focus", async () => {
+    const sixCameras = Array.from({ length: 6 }, (_, idx) =>
+      makeCamera(
+        {
+          id: String(idx + 1),
+          camera_id: `cam-${idx + 1}`,
+          name: `Gate ${idx + 1}`,
+        },
+        "both",
+      ),
+    );
+    vi.spyOn(camerasApi, "list").mockResolvedValue({
+      items: sixCameras,
+      meta: { current_page: 1, per_page: 100, total_items: 6, total_pages: 1 },
+    });
+    vi.spyOn(dashboardApi, "getSummary").mockResolvedValue({
+      total_in: 42,
+      total_out: 10,
+      net_inside: 32,
+      by_vehicle_type: {
+        four_wheeler: { in: 20, out: 5 },
+        motorcycle: { in: 22, out: 5 },
+      },
+      camera_health: { total: 6, online: 6, reconnecting: 0, offline: 0, degraded: 0 },
+      camera_breakdown: sixCameras.map((cam, idx) => ({
+        camera_id: cam.camera_id,
+        camera_name: cam.name,
+        site_id: cam.site_id,
+        gate_type: cam.gate_type,
+        direction_mode: "both",
+        status: "online",
+        effective_fps: 15,
+        count_in: idx + 1,
+        count_out: 0,
+      })),
+    });
+    vi.spyOn(eventsApi, "list").mockResolvedValue({
+      items: [],
+      meta: { current_page: 1, per_page: 12, total_items: 0, total_pages: 0 },
+    });
+
+    renderLivePage("/live");
+
+    const grid = await screen.findByTestId("live-camera-wall-grid");
+    expect(grid).toHaveAttribute("data-layout", "4x2");
+    expect(screen.getByTestId("wall-camera-tile-cam-6")).toBeInTheDocument();
+    // 6 cameras in 4x2 (8 slots) renders 2 clean placeholders: CH 07 and CH 08.
+    expect(screen.getByTestId("wall-placeholder-7")).toBeInTheDocument();
+    expect(screen.getByTestId("wall-placeholder-8")).toBeInTheDocument();
+
+    // Multi-view hides the right panel by default until a tile is clicked.
+    expect(screen.queryByTestId("wall-camera-drawer")).not.toBeInTheDocument();
+
+    // Multi-view renders only the 2nd (counting) line per tile (halo + stroke = 2 SVG lines).
+    const firstOverlay = screen.getAllByTestId("counting-lines-overlay")[0];
+    expect(firstOverlay?.querySelectorAll("line")).toHaveLength(2);
+
+    // Single-clicking Gate 2 opens the right slide-over realtime drawer.
+    fireEvent.click(screen.getByTestId("wall-camera-tile-cam-2"));
+    expect(await screen.findByTestId("wall-camera-drawer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open 1×1 Focus/i })).toBeInTheDocument();
+
+    // Pressing Escape closes the drawer while keeping the wall open.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("wall-camera-drawer")).not.toBeInTheDocument();
+
+    // Clicking Focus on Gate 2 switches into 1x1 Focus View for cam-2.
+    fireEvent.click(screen.getByRole("button", { name: "Focus Gate 2" }));
+    expect(screen.queryByTestId("live-camera-wall-grid")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Gate 2/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("auto-sizes 18 cameras to 4x4 with 2 pages (up to 32 channels)", async () => {
+    const eighteenCameras = Array.from({ length: 18 }, (_, idx) =>
+      makeCamera(
+        {
+          id: String(idx + 1),
+          camera_id: `cam-${idx + 1}`,
+          name: `Gate ${idx + 1}`,
+        },
+        "in",
+      ),
+    );
+    vi.spyOn(camerasApi, "list").mockResolvedValue({
+      items: eighteenCameras,
+      meta: { current_page: 1, per_page: 100, total_items: 18, total_pages: 1 },
+    });
+    vi.spyOn(dashboardApi, "getSummary").mockResolvedValue({
+      total_in: 0,
+      total_out: 0,
+      net_inside: 0,
+      by_vehicle_type: {
+        four_wheeler: { in: 0, out: 0 },
+        motorcycle: { in: 0, out: 0 },
+      },
+      camera_health: { total: 18, online: 18, reconnecting: 0, offline: 0, degraded: 0 },
+      camera_breakdown: [],
+    });
+    vi.spyOn(eventsApi, "list").mockResolvedValue({
+      items: [],
+      meta: { current_page: 1, per_page: 12, total_items: 0, total_pages: 0 },
+    });
+
+    renderLivePage("/live");
+
+    const grid = await screen.findByTestId("live-camera-wall-grid");
+    expect(grid).toHaveAttribute("data-layout", "4x4");
+    expect(screen.getByText("Page 1 / 2")).toBeInTheDocument();
+    expect(screen.getByTestId("wall-camera-tile-cam-16")).toBeInTheDocument();
+    expect(screen.queryByTestId("wall-camera-tile-cam-17")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next wall page" }));
+    expect(screen.getByText("Page 2 / 2")).toBeInTheDocument();
+    expect(screen.getByTestId("wall-camera-tile-cam-17")).toBeInTheDocument();
+    expect(screen.getByTestId("wall-camera-tile-cam-18")).toBeInTheDocument();
+    expect(screen.getByTestId("wall-placeholder-19")).toBeInTheDocument();
+    expect(screen.getByTestId("wall-placeholder-32")).toBeInTheDocument();
   });
 
   it("renders empty state when no cameras exist", async () => {

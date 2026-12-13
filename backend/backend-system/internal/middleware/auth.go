@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -8,15 +9,21 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"go-detector/backend-system/internal/model"
 	"go-detector/backend-system/pkg/httpx"
 )
 
-const WorkerKeyHeader = "X-Worker-Key"
+const (
+	WorkerKeyHeader   = "X-Worker-Key"
+	principalCtxKey   = "auth_principal"
+	authBypassUserKey = "local-dev"
+)
 
 var (
 	ErrInvalidToken = errors.New("invalid access token")
@@ -24,13 +31,87 @@ var (
 )
 
 type SessionClaims struct {
+	UserID    string `json:"uid,omitempty"`
 	Username  string `json:"sub"`
 	ExpiresAt int64  `json:"exp"`
 }
 
+// AuthPrincipal holds the authenticated user's live permissions and site/gate visibility scope.
+type AuthPrincipal struct {
+	UserID           string
+	Username         string
+	FullName         string
+	RoleCode         string
+	RoleName         string
+	Permissions      map[string]bool
+	AllowedSiteIDs   []string
+	AllowedGateTypes []string
+	IsSuperAdmin     bool
+	IsWorker         bool
+}
+
+func (p *AuthPrincipal) HasPermission(perm string) bool {
+	if p == nil {
+		return false
+	}
+	if p.IsSuperAdmin || p.IsWorker {
+		return true
+	}
+	return p.Permissions[perm]
+}
+
+func (p *AuthPrincipal) HasSiteAccess(siteCode string) bool {
+	if p == nil || p.IsSuperAdmin || p.IsWorker || len(p.AllowedSiteIDs) == 0 {
+		return true
+	}
+	return slices.Contains(p.AllowedSiteIDs, siteCode)
+}
+
+func (p *AuthPrincipal) HasGateAccess(gateType string) bool {
+	if p == nil || p.IsSuperAdmin || p.IsWorker || len(p.AllowedGateTypes) == 0 {
+		return true
+	}
+	return slices.Contains(p.AllowedGateTypes, gateType)
+}
+
+type PrincipalResolver interface {
+	ResolvePrincipal(ctx context.Context, userID string) (*AuthPrincipal, error)
+}
+
+func fullAccessPrincipal(username string, isWorker bool) *AuthPrincipal {
+	perms := make(map[string]bool, len(model.AllPermissions))
+	for _, p := range model.AllPermissions {
+		perms[p] = true
+	}
+	return &AuthPrincipal{
+		UserID:       "",
+		Username:     username,
+		FullName:     username,
+		RoleCode:     "super_admin",
+		RoleName:     "Super Admin",
+		Permissions:  perms,
+		IsSuperAdmin: !isWorker,
+		IsWorker:     isWorker,
+	}
+}
+
+func GetPrincipal(c *gin.Context) *AuthPrincipal {
+	if val, ok := c.Get(principalCtxKey); ok {
+		if p, castOk := val.(*AuthPrincipal); castOk && p != nil {
+			return p
+		}
+	}
+	return fullAccessPrincipal(authBypassUserKey, false)
+}
+
 func SignSessionToken(secret, username string, ttl time.Duration) (string, time.Time, error) {
+	return SignUserSessionToken(secret, "", username, ttl)
+}
+
+func SignUserSessionToken(secret, userID, username string, ttl time.Duration) (string, time.Time, error) {
 	exp := time.Now().UTC().Add(ttl)
 	claims := SessionClaims{
+		UserID:    strings.TrimSpace(userID),
 		Username:  username,
 		ExpiresAt: exp.Unix(),
 	}
@@ -85,6 +166,7 @@ func RequireWorkerKey(workerKey string) gin.HandlerFunc {
 	trimmedKey := strings.TrimSpace(workerKey)
 	return func(c *gin.Context) {
 		if trimmedKey == "" {
+			c.Set(principalCtxKey, fullAccessPrincipal("worker", true))
 			c.Next()
 			return
 		}
@@ -94,22 +176,33 @@ func RequireWorkerKey(workerKey string) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		c.Set(principalCtxKey, fullAccessPrincipal("worker", true))
 		c.Next()
 	}
 }
 
-// RequireAuth protects dashboard/API routes when DASHBOARD_AUTH_SECRET is configured.
-// When allowWorkerKey is true, valid X-Worker-Key headers are also accepted for worker config sync.
+// RequireAuth protects routes when DASHBOARD_AUTH_SECRET is configured (legacy overload without DB resolver).
 func RequireAuth(authSecret, workerKey string, allowWorkerKey bool) gin.HandlerFunc {
+	return RequireAuthWithRBAC(authSecret, workerKey, allowWorkerKey, nil)
+}
+
+// RequireAuthWithRBAC validates session tokens and loads live RBAC permissions & scope from DB.
+func RequireAuthWithRBAC(
+	authSecret, workerKey string,
+	allowWorkerKey bool,
+	resolver PrincipalResolver,
+) gin.HandlerFunc {
 	trimmedSecret := strings.TrimSpace(authSecret)
 	trimmedWorkerKey := strings.TrimSpace(workerKey)
 
 	return func(c *gin.Context) {
 		if trimmedSecret == "" {
+			c.Set(principalCtxKey, fullAccessPrincipal(authBypassUserKey, false))
 			c.Next()
 			return
 		}
 		if allowWorkerKey && matchesSecret(strings.TrimSpace(c.GetHeader(WorkerKeyHeader)), trimmedWorkerKey) {
+			c.Set(principalCtxKey, fullAccessPrincipal("worker", true))
 			c.Next()
 			return
 		}
@@ -121,8 +214,58 @@ func RequireAuth(authSecret, workerKey string, allowWorkerKey bool) gin.HandlerF
 			c.Abort()
 			return
 		}
-		c.Set("auth_username", claims.Username)
+
+		var principal *AuthPrincipal
+		if resolver != nil && claims.UserID != "" {
+			resolved, resolveErr := resolver.ResolvePrincipal(c.Request.Context(), claims.UserID)
+			if resolveErr != nil {
+				httpx.Error(c, http.StatusUnauthorized, "UNAUTHORIZED", "session is no longer active", nil)
+				c.Abort()
+				return
+			}
+			principal = resolved
+		} else {
+			principal = fullAccessPrincipal(claims.Username, false)
+		}
+
+		c.Set(principalCtxKey, principal)
+		c.Set("auth_username", principal.Username)
+		if !principal.IsSuperAdmin && !principal.IsWorker {
+			scope := model.AccessScope{
+				SiteCodes: principal.AllowedSiteIDs,
+				GateTypes: principal.AllowedGateTypes,
+			}
+			c.Request = c.Request.WithContext(model.WithAccessScope(c.Request.Context(), scope))
+		}
 		c.Next()
+	}
+}
+
+// RequirePermission enforces a specific module:action permission on the authenticated principal.
+func RequirePermission(permission string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		principal := GetPrincipal(c)
+		if !principal.HasPermission(permission) {
+			httpx.Error(c, http.StatusForbidden, "FORBIDDEN", "insufficient permissions for this action", nil)
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireAnyPermission allows access if the authenticated principal holds at least one listed permission.
+func RequireAnyPermission(permissions ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		principal := GetPrincipal(c)
+		for _, perm := range permissions {
+			if principal.HasPermission(perm) {
+				c.Next()
+				return
+			}
+		}
+		httpx.Error(c, http.StatusForbidden, "FORBIDDEN", "insufficient permissions for this action", nil)
+		c.Abort()
 	}
 }
 

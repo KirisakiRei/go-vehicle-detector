@@ -13,6 +13,8 @@ import { Card } from "../../../components/ui/Card";
 import { DateRangePicker } from "../../../components/ui/DateRangePicker";
 import { SnapshotLightbox, type LightboxItem } from "../../../components/ui/SnapshotLightbox";
 import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { useAuth } from "../../auth/AuthGate";
+import { PERMISSIONS } from "../../auth/authTypes";
 import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
 import type { Direction, VehicleType } from "../../../types/domain";
 import { useSites } from "../../sites/hooks/useSites";
@@ -80,6 +82,8 @@ function toEndOfDayUtcIso(dateStr: string): string | undefined {
 }
 
 export function EventsPage() {
+  const { can } = useAuth();
+  const canExport = can(PERMISSIONS.EVENTS_EXPORT);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState<number>(10);
   const [siteId, setSiteId] = useState("");
@@ -231,7 +235,8 @@ export function EventsPage() {
           </p>
         </div>
 
-        <div ref={exportActionsRef} className="flex items-center gap-2">
+        {canExport && (
+          <div ref={exportActionsRef} className="flex items-center gap-2">
           {/* Export Excel */}
           <div className="relative">
             <button
@@ -335,7 +340,8 @@ export function EventsPage() {
               </div>
             )}
           </div>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Filter Strip */}

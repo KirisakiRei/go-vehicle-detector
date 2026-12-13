@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"go-detector/backend-system/internal/dto"
+	"go-detector/backend-system/internal/middleware"
 	"go-detector/backend-system/internal/realtime"
 )
 
@@ -37,6 +39,7 @@ func (h *StreamHandler) Events(c *gin.Context) {
 	_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
 	flusher.Flush()
 
+	principal := middleware.GetPrincipal(c)
 	events, unsubscribe := h.broker.Subscribe()
 	defer unsubscribe()
 
@@ -55,6 +58,9 @@ func (h *StreamHandler) Events(c *gin.Context) {
 			if !open {
 				return
 			}
+			if !eventVisibleToPrincipal(principal, evt) {
+				continue
+			}
 			payload, err := json.Marshal(evt.Data)
 			if err != nil {
 				continue
@@ -62,5 +68,23 @@ func (h *StreamHandler) Events(c *gin.Context) {
 			_, _ = fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", evt.Type, payload)
 			flusher.Flush()
 		}
+	}
+}
+
+func eventVisibleToPrincipal(p *middleware.AuthPrincipal, evt realtime.Event) bool {
+	if p == nil || p.IsSuperAdmin || p.IsWorker {
+		return true
+	}
+	switch data := evt.Data.(type) {
+	case *dto.CrossingEventResponse:
+		return data == nil || (p.HasSiteAccess(data.SiteID) && p.HasGateAccess(data.GateType))
+	case dto.CrossingEventResponse:
+		return p.HasSiteAccess(data.SiteID) && p.HasGateAccess(data.GateType)
+	case *dto.CameraResponse:
+		return data == nil || (p.HasSiteAccess(data.SiteID) && p.HasGateAccess(data.GateType))
+	case dto.CameraResponse:
+		return p.HasSiteAccess(data.SiteID) && p.HasGateAccess(data.GateType)
+	default:
+		return true
 	}
 }

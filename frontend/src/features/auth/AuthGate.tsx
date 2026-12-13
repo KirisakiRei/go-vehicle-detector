@@ -1,152 +1,211 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   AUTH_UNAUTHORIZED_EVENT,
-  ApiError,
   apiClient,
   clearAuthToken,
   getAuthToken,
   setAuthToken,
 } from "../../api/client";
+import { ALL_PERMISSIONS, type AuthUser, LOCAL_DEV_USER } from "./authTypes";
+import { LoginPage } from "./LoginPage";
 
 interface AuthStatusResponse {
   auth_enabled: boolean;
+}
+
+interface MeResponse {
+  auth_enabled: boolean;
+  user: AuthUser;
 }
 
 interface LoginResponse {
   username: string;
   access_token: string;
   expires_at?: string;
+  user?: AuthUser;
+}
+
+export interface AuthContextValue {
+  authEnabled: boolean;
+  user: AuthUser;
+  isSuperAdmin: boolean;
+  can: (permission: string) => boolean;
+  canAny: (...permissions: string[]) => boolean;
+  logout: () => void;
+  refreshProfile: () => Promise<void>;
+}
+
+const defaultAuthContext: AuthContextValue = {
+  authEnabled: false,
+  user: LOCAL_DEV_USER,
+  isSuperAdmin: true,
+  can: () => true,
+  canAny: () => true,
+  logout: () => {},
+  refreshProfile: async () => {},
+};
+
+const AuthContext = createContext<AuthContextValue>(defaultAuthContext);
+
+export function useAuth(): AuthContextValue {
+  return useContext(AuthContext);
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [checking, setChecking] = useState(true);
   const [authEnabled, setAuthEnabled] = useState(false);
   const [authenticated, setAuthenticated] = useState(() => Boolean(getAuthToken()));
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser>(LOCAL_DEV_USER);
+
+  const loadCurrentUser = useCallback(async () => {
+    const res = await apiClient.get<MeResponse>("/api/v1/auth/me");
+    setUser(res.user);
+    return res.user;
+  }, []);
 
   useEffect(() => {
     let active = true;
-    apiClient
-      .get<AuthStatusResponse>("/api/v1/auth/status")
-      .then((res) => {
+
+    async function bootstrap() {
+      try {
+        const res = await apiClient.get<AuthStatusResponse>("/api/v1/auth/status");
         if (!active) return;
-        setAuthEnabled(Boolean(res.auth_enabled));
-        if (!res.auth_enabled) {
+        const enabled = Boolean(res.auth_enabled);
+        setAuthEnabled(enabled);
+
+        if (!enabled) {
+          setUser(LOCAL_DEV_USER);
           setAuthenticated(true);
+          return;
         }
-      })
-      .catch(() => {
+
+        if (getAuthToken()) {
+          try {
+            const res = await apiClient.get<MeResponse>("/api/v1/auth/me");
+            if (!active) return;
+            setUser(res.user);
+            setAuthenticated(true);
+          } catch {
+            if (!active) return;
+            clearAuthToken();
+            setAuthenticated(false);
+          }
+        } else {
+          setAuthenticated(false);
+        }
+      } catch {
         // Keep local dev / offline preview unblocked when status endpoint is unreachable.
         if (active) {
           setAuthEnabled(false);
+          setUser(LOCAL_DEV_USER);
           setAuthenticated(true);
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) {
           setChecking(false);
         }
-      });
+      }
+    }
+
+    void bootstrap();
 
     const onUnauthorized = () => {
       clearAuthToken();
+      queryClient.clear();
       setAuthEnabled(true);
       setAuthenticated(false);
+      setUser(LOCAL_DEV_USER);
     };
     window.addEventListener(AUTH_UNAUTHORIZED_EVENT, onUnauthorized);
     return () => {
       active = false;
       window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, onUnauthorized);
     };
-  }, []);
+  }, [queryClient]);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    try {
+  const handleLogin = useCallback(
+    async (username: string, password: string) => {
       const res = await apiClient.post<LoginResponse>("/api/v1/auth/login", {
-        username: username.trim(),
+        username,
         password,
       });
       if (res.access_token) {
         setAuthToken(res.access_token);
       }
+      queryClient.clear();
+      if (res.user) {
+        setUser(res.user);
+      } else {
+        try {
+          await loadCurrentUser();
+        } catch {
+          setUser({
+            ...LOCAL_DEV_USER,
+            username: res.username || username,
+            full_name: res.username || username,
+            permissions: [...ALL_PERMISSIONS],
+          });
+        }
+      }
       setAuthenticated(true);
-      setPassword("");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Unable to sign in");
-    } finally {
-      setSubmitting(false);
+    },
+    [loadCurrentUser, queryClient],
+  );
+
+  const logout = useCallback(() => {
+    clearAuthToken();
+    queryClient.clear();
+    setUser(LOCAL_DEV_USER);
+    if (authEnabled) {
+      setAuthenticated(false);
     }
-  }
+  }, [authEnabled, queryClient]);
+
+  const refreshProfile = useCallback(async () => {
+    if (!authEnabled || !getAuthToken()) return;
+    await loadCurrentUser();
+  }, [authEnabled, loadCurrentUser]);
+
+  const contextValue = useMemo<AuthContextValue>(() => {
+    const isSuperAdmin = !authEnabled || user.role_code === "super_admin";
+    const permSet = new Set(user.permissions ?? []);
+    const can = (permission: string) => isSuperAdmin || permSet.has(permission);
+    const canAny = (...permissions: string[]) =>
+      isSuperAdmin || permissions.some((p) => permSet.has(p));
+
+    return {
+      authEnabled,
+      user,
+      isSuperAdmin,
+      can,
+      canAny,
+      logout,
+      refreshProfile,
+    };
+  }, [authEnabled, user, logout, refreshProfile]);
 
   if (checking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
-        Connecting...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--surface-canvas)] text-sm text-[var(--ink-secondary)]">
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--border-strong)] border-t-[var(--navy)]" />
+        <span>Connecting to control room...</span>
       </div>
     );
   }
 
-  if (!authEnabled || authenticated) {
-    return <>{children}</>;
+  if (authEnabled && !authenticated) {
+    return <LoginPage onLogin={handleLogin} />;
   }
 
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-slate-100">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-sm space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-xl"
-      >
-        <div>
-          <h1 className="text-lg font-semibold text-white">Go-Detector Sign In</h1>
-          <p className="mt-1 text-xs text-slate-400">
-            Enter administrator credentials to access gate monitoring.
-          </p>
-        </div>
-
-        {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-            {error}
-          </div>
-        )}
-
-        <label className="block space-y-1.5 text-xs text-slate-300">
-          <span>Username</span>
-          <input
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            required
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
-          />
-        </label>
-
-        <label className="block space-y-1.5 text-xs text-slate-300">
-          <span>Password</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
-          />
-        </label>
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-500 disabled:opacity-60"
-        >
-          {submitting ? "Signing in..." : "Sign In"}
-        </button>
-      </form>
-    </div>
-  );
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
 }

@@ -86,11 +86,22 @@ func (r *gormCrossingEventRepository) Create(ctx context.Context, event *model.C
 	return fmt.Errorf("create crossing event: %w", err)
 }
 
+func applyEventAccessScope(ctx context.Context, query *gorm.DB) *gorm.DB {
+	scope := model.AccessScopeFromContext(ctx)
+	if len(scope.SiteCodes) > 0 {
+		query = query.Where("site_id IN (SELECT id FROM sites WHERE code IN ? AND deleted_at IS NULL)", scope.SiteCodes)
+	}
+	if len(scope.GateTypes) > 0 {
+		query = query.Where("gate_type IN ?", scope.GateTypes)
+	}
+	return query
+}
+
 func (r *gormCrossingEventRepository) List(
 	ctx context.Context,
 	filter CrossingEventListFilter,
 ) ([]model.CrossingEvent, int64, error) {
-	base := r.db.WithContext(ctx).Model(&model.CrossingEvent{})
+	base := applyEventAccessScope(ctx, r.db.WithContext(ctx).Model(&model.CrossingEvent{}))
 
 	if filter.SiteID != nil {
 		base = base.Where("site_id = ?", *filter.SiteID)
@@ -133,7 +144,7 @@ func (r *gormCrossingEventRepository) AggregateByVehicleAndDirection(
 	ctx context.Context,
 	filter DashboardAggregationFilter,
 ) ([]VehicleDirectionAggRow, error) {
-	query := applyDashboardFilter(r.db.WithContext(ctx).Model(&model.CrossingEvent{}), filter)
+	query := applyDashboardFilter(ctx, r.db.WithContext(ctx).Model(&model.CrossingEvent{}), filter)
 
 	var rows []VehicleDirectionAggRow
 	err := query.
@@ -150,7 +161,7 @@ func (r *gormCrossingEventRepository) AggregateByCameraAndDirection(
 	ctx context.Context,
 	filter DashboardAggregationFilter,
 ) ([]CameraDirectionAggRow, error) {
-	query := applyDashboardFilter(r.db.WithContext(ctx).Model(&model.CrossingEvent{}), filter)
+	query := applyDashboardFilter(ctx, r.db.WithContext(ctx).Model(&model.CrossingEvent{}), filter)
 
 	var rows []CameraDirectionAggRow
 	err := query.
@@ -167,7 +178,7 @@ func (r *gormCrossingEventRepository) AggregateHourly(
 	ctx context.Context,
 	filter DashboardAggregationFilter,
 ) ([]HourlyTrafficAggRow, error) {
-	query := applyDashboardFilter(r.db.WithContext(ctx).Model(&model.CrossingEvent{}), filter)
+	query := applyDashboardFilter(ctx, r.db.WithContext(ctx).Model(&model.CrossingEvent{}), filter)
 
 	var rows []HourlyTrafficAggRow
 	err := query.
@@ -185,7 +196,8 @@ func (r *gormCrossingEventRepository) AggregateHourly(
 	return rows, nil
 }
 
-func applyDashboardFilter(query *gorm.DB, filter DashboardAggregationFilter) *gorm.DB {
+func applyDashboardFilter(ctx context.Context, query *gorm.DB, filter DashboardAggregationFilter) *gorm.DB {
+	query = applyEventAccessScope(ctx, query)
 	if filter.SiteID != nil {
 		query = query.Where("site_id = ?", *filter.SiteID)
 	}

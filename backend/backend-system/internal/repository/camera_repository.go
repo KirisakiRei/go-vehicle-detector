@@ -61,7 +61,21 @@ var allowedCameraSortColumns = map[string]string{
 	"status":      "status",
 }
 
+func applyCameraAccessScope(ctx context.Context, query *gorm.DB) *gorm.DB {
+	scope := model.AccessScopeFromContext(ctx)
+	if len(scope.SiteCodes) > 0 {
+		query = query.Where("site_id IN (SELECT id FROM sites WHERE code IN ? AND deleted_at IS NULL)", scope.SiteCodes)
+	}
+	if len(scope.GateTypes) > 0 {
+		query = query.Where("gate_type IN ?", scope.GateTypes)
+	}
+	return query
+}
+
 func (r *gormCameraRepository) Create(ctx context.Context, camera *model.Camera) error {
+	if scope := model.AccessScopeFromContext(ctx); !scope.HasGate(camera.GateType) {
+		return apperror.NewForbidden("gate type is outside your assigned access scope")
+	}
 	err := r.db.WithContext(ctx).Create(camera).Error
 	if err == nil {
 		return nil
@@ -74,7 +88,7 @@ func (r *gormCameraRepository) Create(ctx context.Context, camera *model.Camera)
 
 func (r *gormCameraRepository) FindByIdentifier(ctx context.Context, identifier string) (*model.Camera, error) {
 	var camera model.Camera
-	query := r.db.WithContext(ctx).Preload("Site")
+	query := applyCameraAccessScope(ctx, r.db.WithContext(ctx).Preload("Site"))
 
 	if parsedID, err := uuid.Parse(identifier); err == nil {
 		query = query.Where("id = ?", parsedID)
@@ -93,7 +107,7 @@ func (r *gormCameraRepository) FindByIdentifier(ctx context.Context, identifier 
 }
 
 func (r *gormCameraRepository) List(ctx context.Context, filter CameraListFilter) ([]model.Camera, int64, error) {
-	base := r.db.WithContext(ctx).Model(&model.Camera{})
+	base := applyCameraAccessScope(ctx, r.db.WithContext(ctx).Model(&model.Camera{}))
 
 	if filter.SiteID != nil {
 		base = base.Where("site_id = ?", *filter.SiteID)
@@ -136,7 +150,7 @@ func (r *gormCameraRepository) ListAllBySite(
 	siteID *uuid.UUID,
 	cameraID *uuid.UUID,
 ) ([]model.Camera, error) {
-	query := r.db.WithContext(ctx).Preload("Site")
+	query := applyCameraAccessScope(ctx, r.db.WithContext(ctx).Preload("Site"))
 	if siteID != nil {
 		query = query.Where("site_id = ?", *siteID)
 	}

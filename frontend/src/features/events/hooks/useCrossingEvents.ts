@@ -6,10 +6,14 @@ export const eventKeys = {
   list: (params: CrossingEventsQueryParams) => [...eventKeys.all, "list", params] as const,
 };
 
-export function useCrossingEvents(params: CrossingEventsQueryParams) {
+export function useCrossingEvents(
+  params: CrossingEventsQueryParams,
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: eventKeys.list(params),
     queryFn: ({ signal }) => eventsApi.list(params, signal),
+    enabled: options?.enabled ?? true,
     refetchInterval: 10_000,
     refetchIntervalInBackground: false,
   });

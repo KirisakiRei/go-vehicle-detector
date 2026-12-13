@@ -13,9 +13,12 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useAuth } from "../../auth/AuthGate";
+import { PERMISSIONS } from "../../auth/authTypes";
 import { Badge } from "../../../components/ui/Badge";
 import { EmptyState, ErrorBanner } from "../../../components/ui/States";
 import { cn } from "../../../lib/cn";
@@ -24,11 +27,24 @@ import { resolveDirectionMode } from "../../../lib/geometry";
 import type { Camera } from "../../../types/domain";
 import { useDashboardSummary } from "../../dashboard/hooks/useDashboard";
 import { useCrossingEvents } from "../../events/hooks/useCrossingEvents";
+import {
+  LiveCameraWall,
+  resolveGridSpec,
+  type MatrixLayoutMode,
+} from "../components/LiveCameraWall";
 import { LiveStreamPlayer, type StreamState } from "../components/LiveStreamPlayer";
 import { ZoneOverlaySvg } from "../components/ZoneOverlaySvg";
 import { useCameras } from "../hooks/useCameras";
 
 const VISIBLE_CAMERA_SLOTS = 3;
+const MATRIX_OPTIONS: Array<{ value: MatrixLayoutMode; label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "1x1", label: "1×1" },
+  { value: "2x2", label: "2×2" },
+  { value: "4x2", label: "4×2" },
+  { value: "3x3", label: "3×3" },
+  { value: "4x4", label: "4×4" },
+];
 
 function formatLocalTimeOnly(isoUtc: string): string {
   const date = new Date(isoUtc);
@@ -92,7 +108,15 @@ function LiveMonitorSkeleton() {
 }
 
 export function LiveMonitoringPage() {
+  const { can } = useAuth();
+  const canCalibrate = can(PERMISSIONS.CAMERAS_EDIT);
   const [searchParams, setSearchParams] = useSearchParams();
+  const [layoutMode, setLayoutMode] = useState<MatrixLayoutMode>(() =>
+    searchParams.get("camera") ? "1x1" : "auto",
+  );
+  const [wallPage, setWallPage] = useState(0);
+  const [drawerCameraId, setDrawerCameraId] = useState<string | null>(null);
+  const [showWallLines, setShowWallLines] = useState(true);
   const [overlayOverrides, setOverlayOverrides] = useState<Record<string, boolean>>({});
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [streamState, setStreamState] = useState<StreamState>("idle");
@@ -101,7 +125,9 @@ export function LiveMonitoringPage() {
   const [cameraSearch, setCameraSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "issues">("all");
   const [gateFilter, setGateFilter] = useState<"all" | "motorcycle" | "four_wheeler">("all");
+
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const wallRef = useRef<HTMLDivElement | null>(null);
 
   const camerasQuery = useCameras({ per_page: 100 });
   const cameras = useMemo(() => camerasQuery.data?.items ?? [], [camerasQuery.data?.items]);
@@ -146,20 +172,40 @@ export function LiveMonitoringPage() {
     () => pickDefaultCamera(cameras, requestedCameraId),
     [cameras, requestedCameraId],
   );
-  const activeCameraId = activeCamera?.camera_id ?? "";
   const showOverlay = activeCamera
     ? (overlayOverrides[activeCamera.camera_id] ??
       activeCamera.counting_zone.show_lines_overlay ??
       true)
     : false;
 
-  const summaryQuery = useDashboardSummary({ camera_id: activeCameraId });
+  const resolvedWallSpec = useMemo(
+    () => resolveGridSpec(layoutMode, filteredCameras.length),
+    [layoutMode, filteredCameras.length],
+  );
+  const isGridMode = resolvedWallSpec.effectiveMode !== "1x1";
+  const drawerCamera = useMemo(
+    () =>
+      isGridMode && drawerCameraId
+        ? (cameras.find((cam) => cam.camera_id === drawerCameraId) ?? null)
+        : null,
+    [isGridMode, drawerCameraId, cameras],
+  );
+  const inspectedCamera = isGridMode ? drawerCamera : activeCamera;
+  const inspectedCameraId = inspectedCamera?.camera_id ?? "";
+
+  const summaryQuery = useDashboardSummary(
+    { camera_id: inspectedCameraId },
+    { enabled: Boolean(inspectedCameraId) },
+  );
   const allSummaryQuery = useDashboardSummary({});
-  const recentEventsQuery = useCrossingEvents({
-    camera_id: activeCameraId,
-    page: 1,
-    per_page: 12,
-  });
+  const recentEventsQuery = useCrossingEvents(
+    {
+      camera_id: inspectedCameraId,
+      page: 1,
+      per_page: 12,
+    },
+    { enabled: Boolean(inspectedCameraId) },
+  );
 
   const totalIn = summaryQuery.data?.total_in ?? 0;
   const totalOut = summaryQuery.data?.total_out ?? 0;
@@ -195,6 +241,16 @@ export function LiveMonitoringPage() {
     [setSearchParams],
   );
 
+  const handleFocusFromWall = useCallback(
+    (cameraId: string) => {
+      setSearchParams({ camera: cameraId }, { replace: true });
+      setDrawerCameraId(null);
+      setLayoutMode("1x1");
+      setReconnectNonce(0);
+    },
+    [setSearchParams],
+  );
+
   const handleExitFullscreen = useCallback(() => {
     if (document.fullscreenElement && document.exitFullscreen) {
       void document.exitFullscreen().catch(() => {
@@ -210,7 +266,7 @@ export function LiveMonitoringPage() {
       handleExitFullscreen();
       return;
     }
-    const node = stageRef.current;
+    const node = isGridMode ? wallRef.current : stageRef.current;
     if (node && node.requestFullscreen) {
       void node
         .requestFullscreen()
@@ -219,7 +275,7 @@ export function LiveMonitoringPage() {
     } else {
       setIsFullscreen(true);
     }
-  }, [isFullscreen, handleExitFullscreen]);
+  }, [isFullscreen, isGridMode, handleExitFullscreen]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -230,17 +286,22 @@ export function LiveMonitoringPage() {
   }, []);
 
   useEffect(() => {
-    if (!isFullscreen) {
+    if (!isFullscreen && !drawerCamera) {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (drawerCamera) {
+        setDrawerCameraId(null);
+      } else if (isFullscreen) {
         handleExitFullscreen();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isFullscreen, handleExitFullscreen]);
+  }, [isFullscreen, drawerCamera, handleExitFullscreen]);
 
   if (camerasQuery.isLoading) {
     return <LiveMonitorSkeleton />;
@@ -264,14 +325,205 @@ export function LiveMonitoringPage() {
     );
   }
 
-  const activeDirectionMode = resolveDirectionMode(activeCamera.counting_zone);
-  const showIn = activeDirectionMode === "in" || activeDirectionMode === "both";
-  const showOut = activeDirectionMode === "out" || activeDirectionMode === "both";
-  const isBidirectional = activeDirectionMode === "both";
+  const inspectedDirectionMode = resolveDirectionMode(
+    (inspectedCamera ?? activeCamera).counting_zone,
+  );
+  const showIn = inspectedDirectionMode === "in" || inspectedDirectionMode === "both";
+  const showOut = inspectedDirectionMode === "out" || inspectedDirectionMode === "both";
+  const isBidirectional = inspectedDirectionMode === "both";
   const recentEvents = recentEventsQuery.data?.items ?? [];
 
+  const renderTelemetryPanelContent = () => (
+    <>
+      {/* Section 1: Direction-aware Gate Counters */}
+      <div className="shrink-0 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">Gate Counter</h2>
+            <span className="rounded-md bg-[var(--surface-sand)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+              {formatDirectionMode(inspectedDirectionMode)}
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--emerald)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--emerald)]" aria-hidden="true" />
+            Live
+          </span>
+        </div>
+
+        {summaryQuery.error ? (
+          <div className="mt-3">
+            <ErrorBanner
+              message={summaryQuery.error.message}
+              onRetry={() => void summaryQuery.refetch()}
+            />
+          </div>
+        ) : (
+          <>
+            <div className={cn("mt-3 grid gap-2.5", isBidirectional ? "grid-cols-2" : "grid-cols-1")}>
+              {showIn && (
+                <div
+                  className={cn(
+                    "rounded-xl border border-[var(--border-card)] p-3 transition-colors duration-200 ease-[var(--ease-out-expo)]",
+                    flashIn ? "bg-[var(--emerald-soft)]" : "bg-[var(--surface-input)]",
+                  )}
+                >
+                  <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-secondary)]">
+                    <span>IN</span>
+                    <ArrowDownLeft className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
+                  </div>
+                  <p className="mt-1 text-3xl font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
+                    {formatNumber(totalIn)}
+                  </p>
+                </div>
+              )}
+
+              {showOut && (
+                <div
+                  className={cn(
+                    "rounded-xl border border-[var(--border-card)] p-3 transition-colors duration-200 ease-[var(--ease-out-expo)]",
+                    flashOut ? "bg-[var(--gold-soft)]" : "bg-[var(--surface-input)]",
+                  )}
+                >
+                  <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-secondary)]">
+                    <span>OUT</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
+                  </div>
+                  <p className="mt-1 text-3xl font-bold tracking-tight text-[var(--gold)] tabular-nums">
+                    {formatNumber(totalOut)}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {isBidirectional && (
+              <div className="mt-2.5 flex items-center justify-between rounded-xl bg-[var(--navy)] px-3.5 py-2 text-white">
+                <span className="text-xs font-semibold text-[var(--gold)]">Net Inside</span>
+                <span className="text-sm font-bold text-white tabular-nums">
+                  {formatNumber(netInside)}
+                </span>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Section 2: Vehicle Type Breakdown */}
+      <div className="shrink-0 p-4">
+        <h3 className="text-xs font-bold text-[var(--ink-secondary)]">By Vehicle</h3>
+        <div className="mt-2 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2 text-[var(--ink-primary)]">
+              <Car className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
+              <span className="font-semibold">4-Wheeler</span>
+            </div>
+            <div className="flex items-center gap-2 tabular-nums">
+              {showIn && (
+                <span className="font-bold text-[var(--ink-primary)]">
+                  {formatNumber(r4.in)} IN
+                </span>
+              )}
+              {isBidirectional && (
+                <span className="text-[var(--border-strong)]" aria-hidden="true">
+                  /
+                </span>
+              )}
+              {showOut && (
+                <span className="font-bold text-[var(--gold)]">
+                  {formatNumber(r4.out)} OUT
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2 text-[var(--ink-primary)]">
+              <Bike className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
+              <span className="font-semibold">Motorcycle</span>
+            </div>
+            <div className="flex items-center gap-2 tabular-nums">
+              {showIn && (
+                <span className="font-bold text-[var(--ink-primary)]">
+                  {formatNumber(moto.in)} IN
+                </span>
+              )}
+              {isBidirectional && (
+                <span className="text-[var(--border-strong)]" aria-hidden="true">
+                  /
+                </span>
+              )}
+              {showOut && (
+                <span className="font-bold text-[var(--gold)]">
+                  {formatNumber(moto.out)} OUT
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Section 3: Recent Crossings Feed */}
+      <div className="flex min-h-0 flex-1 flex-col p-4">
+        <div className="flex shrink-0 items-center justify-between">
+          <h3 className="text-xs font-bold text-[var(--ink-secondary)]">Recent Crossings</h3>
+          <Link
+            to={`/events?camera_id=${encodeURIComponent(inspectedCameraId)}`}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+          >
+            Full log
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </Link>
+        </div>
+
+        {recentEventsQuery.isLoading ? (
+          <div className="mt-2.5 space-y-2">
+            <div className="h-8 animate-pulse rounded-lg bg-[var(--surface-sand)]" />
+            <div className="h-8 animate-pulse rounded-lg bg-[var(--surface-sand)]" />
+          </div>
+        ) : recentEvents.length === 0 ? (
+          <p className="mt-2.5 rounded-xl bg-[var(--surface-input)] px-3 py-3 text-xs text-[var(--ink-secondary)]">
+            No recent crossings on this gate yet.
+          </p>
+        ) : (
+          <ul className="mt-2.5 min-h-0 flex-1 divide-y divide-[var(--border-card)] overflow-y-auto pr-1">
+            {recentEvents.map((evt) => (
+              <li
+                key={evt.event_id}
+                className="flex items-center justify-between gap-2 py-2 text-xs first:pt-0 last:pb-0"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
+                    {evt.direction.toUpperCase()}
+                  </Badge>
+                  <span className="truncate font-semibold text-[var(--ink-primary)]">
+                    {formatVehicleType(evt.vehicle_type)}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                    #{evt.track_id}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                  <span className="text-[var(--ink-secondary)]">
+                    {Math.round(evt.confidence * 100)}%
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                    {formatLocalTimeOnly(evt.crossed_at)}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+
   return (
-    <div className="flex flex-col gap-3 xl:h-[calc(100vh-108px)] xl:overflow-hidden">
+    <div
+      className={cn(
+        "flex flex-col gap-3",
+        !isGridMode && "xl:h-[calc(100vh-108px)] xl:overflow-hidden",
+      )}
+    >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
@@ -283,6 +535,7 @@ export function LiveMonitoringPage() {
               onClick={() => {
                 setStatusFilter("all");
                 setListOffset(0);
+                setWallPage(0);
               }}
               className={cn(
                 "rounded-lg px-2 py-1 transition-colors",
@@ -298,6 +551,7 @@ export function LiveMonitoringPage() {
               onClick={() => {
                 setStatusFilter("online");
                 setListOffset(0);
+                setWallPage(0);
               }}
               className={cn(
                 "rounded-lg px-2 py-1 transition-colors",
@@ -313,6 +567,7 @@ export function LiveMonitoringPage() {
               onClick={() => {
                 setStatusFilter("issues");
                 setListOffset(0);
+                setWallPage(0);
               }}
               className={cn(
                 "rounded-lg px-2 py-1 transition-colors",
@@ -323,6 +578,33 @@ export function LiveMonitoringPage() {
             >
               Issues {fleetCounts.issues}
             </button>
+          </div>
+
+          {/* Standard CCTV Matrix Layout Switcher */}
+          <div
+            role="group"
+            aria-label="Camera wall layout"
+            className="flex items-center gap-0.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-0.5 text-[11px] font-semibold"
+          >
+            {MATRIX_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={layoutMode === opt.value}
+                onClick={() => {
+                  setLayoutMode(opt.value);
+                  setWallPage(0);
+                }}
+                className={cn(
+                  "rounded-lg px-2 py-1 transition-colors",
+                  layoutMode === opt.value
+                    ? "bg-[var(--navy)] text-white"
+                    : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -340,6 +622,7 @@ export function LiveMonitoringPage() {
                   onChange={(e) => {
                     setCameraSearch(e.target.value);
                     setListOffset(0);
+                    setWallPage(0);
                   }}
                   placeholder="Search camera / site..."
                   aria-label="Search cameras"
@@ -351,6 +634,7 @@ export function LiveMonitoringPage() {
                 onChange={(e) => {
                   setGateFilter(e.target.value as "all" | "motorcycle" | "four_wheeler");
                   setListOffset(0);
+                  setWallPage(0);
                 }}
                 aria-label="Filter by gate type"
                 className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
@@ -361,16 +645,74 @@ export function LiveMonitoringPage() {
               </select>
             </>
           )}
-          <Link
-            to={`/cameras/${encodeURIComponent(activeCamera.camera_id)}/calibrate`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.97]"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-            Calibrate Lines
-          </Link>
+          {isGridMode ? (
+            <>
+              <button
+                type="button"
+                aria-pressed={showWallLines}
+                onClick={() => setShowWallLines((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand-hover)]"
+              >
+                {showWallLines ? (
+                  <Eye className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
+                )}
+                <span>{showWallLines ? "Line On" : "Line Off"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand-hover)]"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{isFullscreen ? "Exit" : "Wall Fullscreen"}</span>
+              </button>
+            </>
+          ) : canCalibrate ? (
+            <Link
+              to={`/cameras/${encodeURIComponent(activeCamera.camera_id)}/calibrate`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.97]"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
+              Calibrate Lines
+            </Link>
+          ) : null}
         </div>
       </div>
 
+      {isGridMode ? (
+        filteredCameras.length === 0 ? (
+          <EmptyState
+            title="No cameras match the active filter"
+            description="Reset the status, gate type, or search filter to see your camera wall."
+          />
+        ) : (
+          <LiveCameraWall
+            cameras={filteredCameras}
+            layoutMode={layoutMode}
+            page={wallPage}
+            onPageChange={(nextPage) => {
+              setWallPage(nextPage);
+              setDrawerCameraId(null);
+            }}
+            countsByCamera={countsByCamera}
+            showLineOverlay={showWallLines}
+            isFullscreen={isFullscreen}
+            wallRef={wallRef}
+            selectedCameraId={drawerCamera?.camera_id ?? null}
+            onSelectCamera={(cameraId) =>
+              setDrawerCameraId((prev) => (prev === cameraId ? null : cameraId))
+            }
+            onFocusCamera={handleFocusFromWall}
+          />
+        )
+      ) : (
       <div className="grid grid-cols-1 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_340px]">
         {/* Left: Exact 16:9 Viewport + Centered Symmetric Camera Switcher */}
         <section
@@ -399,7 +741,11 @@ export function LiveMonitoringPage() {
                 showOverlay ? "opacity-100" : "opacity-0",
               )}
             >
-              <ZoneOverlaySvg countingZone={activeCamera.counting_zone} />
+              <ZoneOverlaySvg
+                countingZone={activeCamera.counting_zone}
+                exitOnly
+                flash={flashIn || flashOut}
+              />
             </div>
 
             {/* Top-right status pill so top-left CCTV OSD clock stays unobstructed */}
@@ -573,187 +919,84 @@ export function LiveMonitoringPage() {
           aria-label="Live gate counter panel"
           className="flex min-h-0 flex-col divide-y divide-[var(--border-card)] overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] shadow-[var(--shadow-card)]"
         >
-          {/* Section 1: Direction-aware Gate Counters */}
-          <div className="shrink-0 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-[var(--ink-primary)]">Gate Counter</h2>
-                <span className="rounded-md bg-[var(--surface-sand)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
-                  {formatDirectionMode(activeDirectionMode)}
-                </span>
-              </div>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--emerald)]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--emerald)]" aria-hidden="true" />
-                Live
-              </span>
-            </div>
-
-            {summaryQuery.error ? (
-              <div className="mt-3">
-                <ErrorBanner
-                  message={summaryQuery.error.message}
-                  onRetry={() => void summaryQuery.refetch()}
-                />
-              </div>
-            ) : (
-              <>
-                <div className={cn("mt-3 grid gap-2.5", isBidirectional ? "grid-cols-2" : "grid-cols-1")}>
-                  {showIn && (
-                    <div
-                      className={cn(
-                        "rounded-xl border border-[var(--border-card)] p-3 transition-colors duration-200 ease-[var(--ease-out-expo)]",
-                        flashIn ? "bg-[var(--emerald-soft)]" : "bg-[var(--surface-input)]",
-                      )}
-                    >
-                      <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-secondary)]">
-                        <span>IN</span>
-                        <ArrowDownLeft className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
-                      </div>
-                      <p className="mt-1 text-3xl font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
-                        {formatNumber(totalIn)}
-                      </p>
-                    </div>
-                  )}
-
-                  {showOut && (
-                    <div
-                      className={cn(
-                        "rounded-xl border border-[var(--border-card)] p-3 transition-colors duration-200 ease-[var(--ease-out-expo)]",
-                        flashOut ? "bg-[var(--gold-soft)]" : "bg-[var(--surface-input)]",
-                      )}
-                    >
-                      <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-secondary)]">
-                        <span>OUT</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                      </div>
-                      <p className="mt-1 text-3xl font-bold tracking-tight text-[var(--gold)] tabular-nums">
-                        {formatNumber(totalOut)}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {isBidirectional && (
-                  <div className="mt-2.5 flex items-center justify-between rounded-xl bg-[var(--navy)] px-3.5 py-2 text-white">
-                    <span className="text-xs font-semibold text-[var(--gold)]">Net Inside</span>
-                    <span className="text-sm font-bold text-white tabular-nums">
-                      {formatNumber(netInside)}
-                    </span>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Section 2: Vehicle Type Breakdown */}
-          <div className="shrink-0 p-4">
-            <h3 className="text-xs font-bold text-[var(--ink-secondary)]">By Vehicle</h3>
-            <div className="mt-2 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-[var(--ink-primary)]">
-                  <Car className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                  <span className="font-semibold">4-Wheeler</span>
-                </div>
-                <div className="flex items-center gap-2 tabular-nums">
-                  {showIn && (
-                    <span className="font-bold text-[var(--ink-primary)]">
-                      {formatNumber(r4.in)} IN
-                    </span>
-                  )}
-                  {isBidirectional && (
-                    <span className="text-[var(--border-strong)]" aria-hidden="true">
-                      /
-                    </span>
-                  )}
-                  {showOut && (
-                    <span className="font-bold text-[var(--gold)]">
-                      {formatNumber(r4.out)} OUT
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 text-[var(--ink-primary)]">
-                  <Bike className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                  <span className="font-semibold">Motorcycle</span>
-                </div>
-                <div className="flex items-center gap-2 tabular-nums">
-                  {showIn && (
-                    <span className="font-bold text-[var(--ink-primary)]">
-                      {formatNumber(moto.in)} IN
-                    </span>
-                  )}
-                  {isBidirectional && (
-                    <span className="text-[var(--border-strong)]" aria-hidden="true">
-                      /
-                    </span>
-                  )}
-                  {showOut && (
-                    <span className="font-bold text-[var(--gold)]">
-                      {formatNumber(moto.out)} OUT
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Section 3: Recent Crossings (scrolls internally inside card) */}
-          <div className="flex min-h-0 flex-1 flex-col p-4">
-            <div className="flex shrink-0 items-center justify-between">
-              <h3 className="text-xs font-bold text-[var(--ink-secondary)]">Recent Crossings</h3>
-              <Link
-                to="/events"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
-              >
-                Full log
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
-            </div>
-
-            {recentEventsQuery.isLoading ? (
-              <div className="mt-2.5 space-y-2">
-                <div className="h-8 animate-pulse rounded-lg bg-[var(--surface-sand)]" />
-                <div className="h-8 animate-pulse rounded-lg bg-[var(--surface-sand)]" />
-              </div>
-            ) : recentEvents.length === 0 ? (
-              <p className="mt-2.5 rounded-xl bg-[var(--surface-input)] px-3 py-3 text-xs text-[var(--ink-secondary)]">
-                No recent crossings on this gate yet.
-              </p>
-            ) : (
-              <ul className="mt-2.5 min-h-0 flex-1 divide-y divide-[var(--border-card)] overflow-y-auto pr-1">
-                {recentEvents.map((evt) => (
-                  <li
-                    key={evt.event_id}
-                    className="flex items-center justify-between gap-2 py-2 text-xs first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
-                        {evt.direction.toUpperCase()}
-                      </Badge>
-                      <span className="truncate font-semibold text-[var(--ink-primary)]">
-                        {formatVehicleType(evt.vehicle_type)}
-                      </span>
-                      <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                        #{evt.track_id}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 tabular-nums">
-                      <span className="text-[var(--ink-secondary)]">
-                        {Math.round(evt.confidence * 100)}%
-                      </span>
-                      <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                        {formatLocalTimeOnly(evt.crossed_at)}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {renderTelemetryPanelContent()}
         </aside>
       </div>
+      )}
+
+      {/* Multi-View Right Slide-Over Drawer (opens only when a wall tile is clicked) */}
+      {isGridMode && drawerCamera && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setDrawerCameraId(null)}
+            className="fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[1px] transition-opacity duration-200"
+          />
+          <aside
+            role="dialog"
+            aria-modal="false"
+            aria-label={`${drawerCamera.name} realtime details`}
+            data-testid="wall-camera-drawer"
+            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[380px] flex-col border-l border-[var(--border-card)] bg-[var(--surface-card)] shadow-[-12px_0_32px_-8px_rgba(11,19,36,0.35)] transition-transform duration-200 ease-[var(--ease-out-expo)]"
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-card)] px-4 py-3.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "h-2 w-2 shrink-0 rounded-full",
+                      drawerCamera.status === "online"
+                        ? "bg-[var(--emerald)]"
+                        : drawerCamera.status === "reconnecting" || drawerCamera.status === "degraded"
+                          ? "bg-[var(--gold)]"
+                          : "bg-[var(--crimson)]",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <h2 className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                    {drawerCamera.name}
+                  </h2>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink-secondary)]">
+                  {drawerCamera.camera_id} · {drawerCamera.effective_fps.toFixed(1)} FPS
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerCameraId(null)}
+                aria-label="Close camera details"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col divide-y divide-[var(--border-card)] overflow-hidden">
+              {renderTelemetryPanelContent()}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-t border-[var(--border-card)] bg-[var(--surface-canvas)]/70 p-3">
+              <button
+                type="button"
+                onClick={() => handleFocusFromWall(drawerCamera.camera_id)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--navy)] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[var(--navy-hover)]"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
+                Open 1×1 Focus
+              </button>
+              {canCalibrate && (
+                <Link
+                  to={`/cameras/${encodeURIComponent(drawerCamera.camera_id)}/calibrate`}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-2 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand-hover)]"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
+                  Calibrate
+                </Link>
+              )}
+            </div>
+          </aside>
+        </>
+      )}
     </div>
   );
 }
