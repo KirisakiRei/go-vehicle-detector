@@ -6,10 +6,11 @@ import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { DateRangePicker } from "../../../components/ui/DateRangePicker";
 import { SnapshotLightbox, type LightboxItem } from "../../../components/ui/SnapshotLightbox";
-import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { EmptyState, LoadingState, UnavailableState, useErrorToast } from "../../../components/ui/States";
 import { useAuth } from "../../auth/AuthGate";
 import { PERMISSIONS } from "../../auth/authTypes";
 import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
+import { useI18n } from "../../../lib/i18n";
 import type { Direction, VehicleType } from "../../../types/domain";
 import { useSites } from "../../sites/hooks/useSites";
 import type { ExportFormat } from "../api/eventsApi";
@@ -77,6 +78,7 @@ function toEndOfDayUtcIso(dateStr: string): string | undefined {
 }
 
 export function EventsPage() {
+  const { locale, t } = useI18n();
   const { can } = useAuth();
   const canExport = can(PERMISSIONS.EVENTS_EXPORT);
   const [page, setPage] = useState(1);
@@ -122,17 +124,17 @@ export function EventsPage() {
         imageUrl: appendAuthTokenToUrl(
           `${snapshotBase}/${evt.snapshot_path!.replace(/^\/+/, "")}`,
         ),
-        title: `${formatVehicleType(evt.vehicle_type)} · Track #${evt.track_id}`,
-        subtitle: formatLocalDateTime(evt.crossed_at),
-        badgeLabel: evt.lane_label || evt.direction.toUpperCase(),
+        title: `${formatVehicleType(evt.vehicle_type, locale)} · Track #${evt.track_id}`,
+        subtitle: formatLocalDateTime(evt.crossed_at, locale),
+        badgeLabel: evt.lane_label || (evt.direction === "in" ? t("common.in") : t("common.out")),
         badgeTone: evt.direction === "in" ? "emerald" : "gold",
         meta: [
-          `Camera: ${evt.camera_id}`,
-          `Location: ${siteNameByCode.get(evt.site_id) ?? evt.site_id}`,
-          `Confidence: ${(evt.confidence * 100).toFixed(1)}%`,
+          `${t("events.colCamera")}: ${evt.camera_id}`,
+          `${t("events.colLocation")}: ${siteNameByCode.get(evt.site_id) ?? evt.site_id}`,
+          `${t("events.colConfidence")}: ${(evt.confidence * 100).toFixed(1)}%`,
         ],
       }));
-  }, [data?.items, snapshotBase, siteNameByCode]);
+  }, [data?.items, snapshotBase, siteNameByCode, locale, t]);
 
   function resetPage<T>(setter: (val: T) => void, value: T) {
     setter(value);
@@ -173,16 +175,21 @@ export function EventsPage() {
   const rangeStart = totalItems === 0 ? 0 : (currentPage - 1) * perPage + 1;
   const rangeEnd = Math.min(totalItems, currentPage * perPage);
 
+  useErrorToast(
+    error,
+    locale === "id" ? "Gagal memuat riwayat kendaraan" : "Unable to load crossing history",
+  );
+
   return (
     <div className="space-y-5">
       {/* Page Header + Dedicated Excel & PDF Export Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
-            Crossing Events
+            {t("events.title")}
           </h1>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Recorded vehicle entries and exits across all gates.
+            {t("events.subtitle")}
           </p>
         </div>
 
@@ -194,7 +201,7 @@ export function EventsPage() {
               className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[#21A366]/60 hover:bg-[var(--surface-sand)] active:scale-[0.97]"
             >
               <ExcelLogoIcon />
-              <span>Export Excel</span>
+              <span>{t("events.exportExcel")}</span>
             </button>
 
             <button
@@ -203,7 +210,7 @@ export function EventsPage() {
               className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[#D92323]/50 hover:bg-[var(--surface-sand)] active:scale-[0.97]"
             >
               <PdfLogoIcon />
-              <span>Export PDF</span>
+              <span>{t("events.exportPdf")}</span>
             </button>
           </div>
         )}
@@ -213,16 +220,16 @@ export function EventsPage() {
       <Card className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-            Filter
+            {t("common.filter")}
           </span>
 
           <select
-            aria-label="Filter by location"
+            aria-label={locale === "id" ? "Filter berdasarkan lokasi" : "Filter by location"}
             value={siteId}
             onChange={(e) => resetPage(setSiteId, e.target.value)}
             className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
           >
-            <option value="">All Locations</option>
+            <option value="">{t("shell.allLocations")}</option>
             {sitesQuery.data?.items.map((site) => (
               <option key={site.id} value={site.code}>
                 {site.name}
@@ -231,25 +238,25 @@ export function EventsPage() {
           </select>
 
           <select
-            aria-label="Filter by vehicle type"
+            aria-label={locale === "id" ? "Filter berdasarkan jenis kendaraan" : "Filter by vehicle type"}
             value={vehicleType}
             onChange={(e) => resetPage(setVehicleType, e.target.value as VehicleType | "")}
             className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
           >
-            <option value="">All Vehicles</option>
-            <option value="four_wheeler">4-Wheeler</option>
-            <option value="motorcycle">Motorcycle</option>
+            <option value="">{t("events.allVehicles")}</option>
+            <option value="four_wheeler">{t("common.fourWheeler")}</option>
+            <option value="motorcycle">{t("common.motorcycle")}</option>
           </select>
 
           <select
-            aria-label="Filter by direction"
+            aria-label={locale === "id" ? "Filter berdasarkan arah" : "Filter by direction"}
             value={direction}
             onChange={(e) => resetPage(setDirection, e.target.value as Direction | "")}
             className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
           >
-            <option value="">All Directions</option>
-            <option value="in">In</option>
-            <option value="out">Out</option>
+            <option value="">{t("events.allDirections")}</option>
+            <option value="in">{t("common.in")}</option>
+            <option value="out">{t("common.out")}</option>
           </select>
 
           <DateRangePicker
@@ -265,11 +272,11 @@ export function EventsPage() {
               htmlFor="events-per-page"
               className="text-xs font-medium text-[var(--ink-secondary)]"
             >
-              Rows
+              {t("common.rows")}
             </label>
             <select
               id="events-per-page"
-              aria-label="Rows per page"
+              aria-label={locale === "id" ? "Baris per halaman" : "Rows per page"}
               value={perPage}
               onChange={(e) => resetPage(setPerPage, Number(e.target.value))}
               className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] tabular-nums focus:border-[var(--gold)] focus:outline-none"
@@ -284,23 +291,28 @@ export function EventsPage() {
 
           {hasFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Reset
+              {t("common.reset")}
             </Button>
           )}
         </div>
       </Card>
 
-      {isLoading && <LoadingState label="Loading events..." />}
-      {error && <ErrorBanner message={error.message} onRetry={() => void refetch()} />}
+      {isLoading && <LoadingState label={t("events.loading")} />}
+      {error && (
+        <UnavailableState
+          title={locale === "id" ? "Riwayat kendaraan belum tersedia" : "Crossing history unavailable"}
+          onRetry={() => void refetch()}
+        />
+      )}
 
       {!isLoading && !error && (!data || data.items.length === 0) && (
         <EmptyState
-          title="No events match these filters"
-          description="Adjust the date range or filters to see more records."
+          title={t("events.emptyTitle")}
+          description={t("events.emptyDesc")}
           action={
             hasFilters && (
               <Button variant="gold" size="sm" onClick={clearFilters}>
-                Reset Filters
+                {t("events.resetFilters")}
               </Button>
             )
           }
@@ -313,14 +325,14 @@ export function EventsPage() {
             <table className="min-w-full divide-y divide-[var(--border-card)] text-left text-sm">
               <thead className="bg-[var(--surface-input)] text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
                 <tr>
-                  <th className="px-5 py-3.5">Snapshot</th>
-                  <th className="px-5 py-3.5">Time</th>
-                  <th className="px-5 py-3.5">Camera</th>
-                  <th className="px-5 py-3.5">Location</th>
-                  <th className="px-5 py-3.5">Vehicle</th>
-                  <th className="px-5 py-3.5">Direction</th>
-                  <th className="px-5 py-3.5">Track</th>
-                  <th className="px-5 py-3.5 text-right">Confidence</th>
+                  <th className="px-5 py-3.5">{t("events.colSnapshot")}</th>
+                  <th className="px-5 py-3.5">{t("events.colTime")}</th>
+                  <th className="px-5 py-3.5">{t("events.colCamera")}</th>
+                  <th className="px-5 py-3.5">{t("events.colLocation")}</th>
+                  <th className="px-5 py-3.5">{t("events.colVehicle")}</th>
+                  <th className="px-5 py-3.5">{t("events.colDirection")}</th>
+                  <th className="px-5 py-3.5">{t("events.colTrack")}</th>
+                  <th className="px-5 py-3.5 text-right">{t("events.colConfidence")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] bg-[var(--surface-card)]">
@@ -344,7 +356,7 @@ export function EventsPage() {
                               if (idx >= 0) setLightboxIndex(idx);
                             }}
                             className="block h-10 w-10 overflow-hidden rounded-lg border border-[var(--border-card)] bg-[#0b1324] transition-transform hover:scale-105"
-                            title="View vehicle snapshot"
+                            title={t("events.viewSnapshot")}
                           >
                             <img
                               src={thumbUrl}
@@ -358,7 +370,7 @@ export function EventsPage() {
                         )}
                       </td>
                       <td className="px-5 py-3 text-xs font-medium text-[var(--ink-primary)] tabular-nums">
-                        {formatLocalDateTime(evt.crossed_at)}
+                        {formatLocalDateTime(evt.crossed_at, locale)}
                       </td>
                       <td className="px-5 py-3 font-mono text-xs font-semibold text-[var(--ink-primary)]">
                         {evt.camera_id}
@@ -367,7 +379,7 @@ export function EventsPage() {
                         {evt.site_id}
                       </td>
                       <td className="px-5 py-3 text-xs font-semibold text-[var(--ink-primary)]">
-                        {formatVehicleType(evt.vehicle_type)}
+                        {formatVehicleType(evt.vehicle_type, locale)}
                       </td>
                       <td className="px-5 py-3">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -377,7 +389,7 @@ export function EventsPage() {
                             ) : (
                               <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                             )}
-                            {evt.direction.toUpperCase()}
+                            {evt.direction === "in" ? t("common.in") : t("common.out")}
                           </Badge>
                           {evt.lane_label && <Badge tone="navy">{evt.lane_label}</Badge>}
                         </div>
@@ -397,18 +409,17 @@ export function EventsPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-card)] bg-[var(--surface-input)] px-5 py-3 text-xs text-[var(--ink-secondary)]">
             <span className="tabular-nums">
-              Showing{" "}
-              <strong className="text-[var(--ink-primary)]">
-                {formatNumber(rangeStart)}–{formatNumber(rangeEnd)}
-              </strong>{" "}
-              of <strong className="text-[var(--ink-primary)]">{formatNumber(totalItems)}</strong>{" "}
-              events
+              {t("events.paginationSummary", {
+                start: formatNumber(rangeStart),
+                end: formatNumber(rangeEnd),
+                total: formatNumber(totalItems),
+              })}
             </span>
 
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                aria-label="Previous page"
+                aria-label={t("common.previous")}
                 disabled={currentPage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand)] disabled:opacity-40"
@@ -420,12 +431,12 @@ export function EventsPage() {
                 {currentPage}
               </span>
               <span className="px-1 text-xs font-medium text-[var(--ink-muted)] tabular-nums">
-                of {totalPages}
+                {t("common.of")} {totalPages}
               </span>
 
               <button
                 type="button"
-                aria-label="Next page"
+                aria-label={t("common.next")}
                 disabled={currentPage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand)] disabled:opacity-40"

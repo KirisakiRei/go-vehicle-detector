@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 import { Card } from "../../../components/ui/Card";
 import { cn } from "../../../lib/cn";
 import { formatLocalHour, formatNumber } from "../../../lib/format";
+import { useI18n } from "../../../lib/i18n";
 import type {
   CameraTrafficBreakdown,
   CountingZone,
@@ -72,6 +73,7 @@ function CompactHourlyChart({
   buckets: HourlyTrafficBucket[];
   isLoading: boolean;
 }) {
+  const { locale, t } = useI18n();
   const gradientId = useId();
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
@@ -122,7 +124,7 @@ function CompactHourlyChart({
     <div>
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-[11px] font-bold tracking-wider text-[var(--ink-secondary)] uppercase">
-          Hourly Today
+          {locale === "id" ? "Per Jam Hari Ini" : "Hourly Today"}
         </span>
 
         {activeBucket ? (
@@ -130,7 +132,8 @@ function CompactHourlyChart({
             aria-live="polite"
             className="text-[11px] font-semibold text-[var(--ink-primary)] tabular-nums"
           >
-            {formatLocalHour(activeBucket.hour)} · In {formatNumber(activeBucket.count_in)} · Out{" "}
+            {formatLocalHour(activeBucket.hour)} · {t("common.in")}{" "}
+            {formatNumber(activeBucket.count_in)} · {t("common.out")}{" "}
             {formatNumber(activeBucket.count_out)}
           </span>
         ) : (
@@ -140,11 +143,11 @@ function CompactHourlyChart({
                 className="h-2 w-2 rounded-full bg-[var(--ink-primary)]"
                 aria-hidden="true"
               />
-              In
+              {t("common.in")}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-[var(--gold)]" aria-hidden="true" />
-              Out
+              {t("common.out")}
             </span>
           </div>
         )}
@@ -160,10 +163,10 @@ function CompactHourlyChart({
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-5 border-t border-[var(--border-card)]"
+            className="pointer-events-none absolute inset-x-0 bottom-5 border-t border-dashed border-[var(--border-card)]"
           />
           <span className="relative bg-[var(--surface-card)] px-2.5 text-xs font-medium text-[var(--ink-muted)]">
-            No crossings recorded today
+            {t("rail.noCrossingsToday")}
           </span>
         </div>
       ) : (
@@ -171,7 +174,11 @@ function CompactHourlyChart({
           viewBox={`0 0 ${CHART_W} ${CHART_H}`}
           className="h-auto w-full overflow-visible select-none"
           role="img"
-          aria-label="Hourly in and out traffic for active camera"
+          aria-label={
+            locale === "id"
+              ? "Grafik arus masuk dan keluar per jam untuk kamera aktif"
+              : "Hourly in and out traffic for active camera"
+          }
           onMouseLeave={() => setHoverIndex(null)}
         >
           <defs>
@@ -323,7 +330,11 @@ function CompactHourlyChart({
                 onMouseEnter={() => setHoverIndex(idx)}
                 onFocus={() => setHoverIndex(idx)}
                 onBlur={() => setHoverIndex(null)}
-                aria-label={`${formatLocalHour(bucket.hour)}: ${formatNumber(bucket.count_in)} in, ${formatNumber(bucket.count_out)} out`}
+                aria-label={
+                  locale === "id"
+                    ? `${formatLocalHour(bucket.hour)}: ${formatNumber(bucket.count_in)} masuk, ${formatNumber(bucket.count_out)} keluar`
+                    : `${formatLocalHour(bucket.hour)}: ${formatNumber(bucket.count_in)} in, ${formatNumber(bucket.count_out)} out`
+                }
               />
             );
           })}
@@ -340,6 +351,7 @@ export function LiveMonitorRail({
   intervalMs = DEFAULT_INTERVAL_MS,
   className,
 }: LiveMonitorRailProps) {
+  const { locale, t } = useI18n();
   const [uncontrolledCameraId, setUncontrolledCameraId] = useState<string | null>(
     () => cameras[0]?.camera_id ?? null,
   );
@@ -503,9 +515,13 @@ export function LiveMonitorRail({
       <Card className={cn("overflow-hidden p-5", className)}>
         <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-xl bg-[var(--surface-sand)] px-4 text-center">
           <VideoOff className="h-6 w-6 text-[var(--ink-muted)]" aria-hidden="true" />
-          <p className="text-sm font-semibold text-[var(--ink-primary)]">No active camera</p>
+          <p className="text-sm font-semibold text-[var(--ink-primary)]">
+            {t("rail.noActiveCamera")}
+          </p>
           <p className="text-xs text-[var(--ink-secondary)]">
-            Adjust filters or register a camera to start live monitoring.
+            {locale === "id"
+              ? "Ubah filter atau daftarkan kamera untuk memulai pemantauan langsung."
+              : "Adjust filters or register a camera to start live monitoring."}
           </p>
         </div>
       </Card>
@@ -520,34 +536,34 @@ export function LiveMonitorRail({
 
   const primaryMetric =
     mode === "out"
-      ? { value: todayOut, label: "OUT TODAY", sub: null }
+      ? { value: todayOut, label: t("rail.outToday"), sub: null }
       : mode === "in"
-        ? { value: todayIn, label: "IN TODAY", sub: null }
+        ? { value: todayIn, label: t("rail.inToday"), sub: null }
         : {
             value: todayIn + todayOut,
-            label: "TODAY",
-            sub: `In ${formatNumber(todayIn)} · Out ${formatNumber(todayOut)}`,
+            label: locale === "id" ? "HARI INI" : "TODAY",
+            sub: `${t("common.in")} ${formatNumber(todayIn)} · ${t("common.out")} ${formatNumber(todayOut)}`,
           };
 
   const secondaryMetric =
     mode === "out"
-      ? { value: totalOut, label: "OUT TOTAL", sub: null }
+      ? { value: totalOut, label: t("rail.outTotal"), sub: null }
       : mode === "in"
-        ? { value: totalIn, label: "IN TOTAL", sub: null }
+        ? { value: totalIn, label: t("rail.inTotal"), sub: null }
         : {
             value: totalIn + totalOut,
             label: "TOTAL",
-            sub: `In ${formatNumber(totalIn)} · Out ${formatNumber(totalOut)}`,
+            sub: `${t("common.in")} ${formatNumber(totalIn)} · ${t("common.out")} ${formatNumber(totalOut)}`,
           };
 
   const statusTone =
     streamState === "live"
-      ? { dot: "bg-[var(--emerald)]", label: "LIVE" }
+      ? { dot: "bg-[var(--emerald)]", label: t("shell.live").toUpperCase() }
       : activeCamera.status === "reconnecting" || streamState === "reconnecting"
-        ? { dot: "bg-[var(--gold)]", label: "RECONNECTING" }
+        ? { dot: "bg-[var(--gold)]", label: t("status.reconnecting").toUpperCase() }
         : streamState === "connecting"
-          ? { dot: "bg-[var(--gold)]", label: "CONNECTING" }
-          : { dot: "bg-[var(--crimson)]", label: "OFFLINE" };
+          ? { dot: "bg-[var(--gold)]", label: t("status.connecting").toUpperCase() }
+          : { dot: "bg-[var(--crimson)]", label: t("status.offline").toUpperCase() };
 
   const slideAnimClass = prevTracker.switched
     ? navDir === "prev"
@@ -558,7 +574,11 @@ export function LiveMonitorRail({
   return (
     <Card
       className={cn("overflow-hidden", className)}
-      aria-label="Live camera monitoring spotlight"
+      aria-label={
+        locale === "id"
+          ? "Sorotan pemantauan kamera langsung"
+          : "Live camera monitoring spotlight"
+      }
     >
       {/* 16:9 Live Video Carousel */}
       <div className="group relative aspect-video w-full overflow-hidden bg-slate-950">
@@ -590,10 +610,14 @@ export function LiveMonitorRail({
             <VideoOff className="h-5 w-5 text-slate-400" aria-hidden="true" />
             <p className="text-xs font-semibold text-slate-200">
               {streamState === "connecting"
-                ? "Connecting live stream..."
+                ? locale === "id"
+                  ? "Menghubungkan tayangan langsung..."
+                  : "Connecting live stream..."
                 : activeCamera.status === "reconnecting"
-                  ? "Camera reconnecting"
-                  : "Stream offline"}
+                  ? t("rail.cameraReconnecting")
+                  : locale === "id"
+                    ? "Tayangan offline"
+                    : "Stream offline"}
             </p>
           </div>
         )}
@@ -618,7 +642,7 @@ export function LiveMonitorRail({
             <button
               type="button"
               onClick={() => handleStep(-1)}
-              aria-label="Previous camera"
+              aria-label={locale === "id" ? "Kamera sebelumnya" : "Previous camera"}
               className="absolute top-1/2 left-2.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/65 text-white opacity-0 backdrop-blur-xs transition-[opacity,transform,background-color] duration-150 ease-[var(--ease-out-expo)] group-hover:opacity-100 hover:bg-slate-950/85 focus-visible:opacity-100 active:scale-[0.95]"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -626,7 +650,7 @@ export function LiveMonitorRail({
             <button
               type="button"
               onClick={() => handleStep(1)}
-              aria-label="Next camera"
+              aria-label={locale === "id" ? "Kamera berikutnya" : "Next camera"}
               className="absolute top-1/2 right-2.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/65 text-white opacity-0 backdrop-blur-xs transition-[opacity,transform,background-color] duration-150 ease-[var(--ease-out-expo)] group-hover:opacity-100 hover:bg-slate-950/85 focus-visible:opacity-100 active:scale-[0.95]"
             >
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -666,8 +690,8 @@ export function LiveMonitorRail({
                 <button
                   type="button"
                   onClick={handleTogglePause}
-                  aria-label={isPaused ? "Resume slideshow" : "Pause slideshow"}
-                  title={isPaused ? "Resume slideshow" : "Pause slideshow"}
+                  aria-label={isPaused ? t("rail.resumeSlideshow") : t("rail.pauseSlideshow")}
+                  title={isPaused ? t("rail.resumeSlideshow") : t("rail.pauseSlideshow")}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)] active:scale-[0.95]"
                 >
                   {isPaused ? (
@@ -679,8 +703,12 @@ export function LiveMonitorRail({
               )}
               <Link
                 to={`/live?camera=${encodeURIComponent(activeCamera.camera_id)}`}
-                aria-label={`Open ${activeCamera.camera_name} in Live Monitor`}
-                title="Open in Live Monitor"
+                aria-label={
+                  locale === "id"
+                    ? `Buka ${activeCamera.camera_name} di Live Monitor`
+                    : `Open ${activeCamera.camera_name} in Live Monitor`
+                }
+                title={t("rail.openInLiveMonitor")}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)] active:scale-[0.95]"
               >
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -733,7 +761,7 @@ export function LiveMonitorRail({
           <div
             className="mt-4 flex items-center justify-center gap-1.5"
             role="tablist"
-            aria-label="Select monitoring camera"
+            aria-label={locale === "id" ? "Pilih kamera pemantauan" : "Select monitoring camera"}
           >
             {cameras.map((cam, idx) => {
               const selected = idx === activeIndex;
@@ -743,7 +771,9 @@ export function LiveMonitorRail({
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  aria-label={`Show ${cam.camera_name}`}
+                  aria-label={
+                    locale === "id" ? `Tampilkan ${cam.camera_name}` : `Show ${cam.camera_name}`
+                  }
                   onClick={() => selectIndex(idx)}
                   className={cn(
                     "h-1.5 rounded-full transition-[width,background-color] duration-200 ease-[var(--ease-out-expo)]",

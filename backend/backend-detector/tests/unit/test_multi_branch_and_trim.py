@@ -12,6 +12,7 @@ from detector_worker.capture.video_reader import DeterministicVideoReader
 from detector_worker.config.camera_schema import (
     CameraConfig,
     CountingBranchSchema,
+    CountingLaneSchema,
     CountingZoneSchema,
     NormalizedPointSchema,
 )
@@ -259,3 +260,156 @@ def test_multi_branch_id_switch_recovery_and_spatial_anti_double_count() -> None
     assert len(side_events) == 1
     assert counter.count_in == 2
     assert counter.counts_by_lane == {"visitor": 2, "ojol": 0}
+
+
+def test_multi_lane_separate_in_out_and_reverse_rejection() -> None:
+    cfg = CameraConfig(
+        camera_id="cam-mixed-split",
+        site_id="site-mall",
+        gate_type=GateType.MIXED,
+        min_track_frames=3,
+        counting_zone=CountingZoneSchema(
+            entry_line=(NormalizedPointSchema(x=0.1, y=0.4), NormalizedPointSchema(x=0.9, y=0.4)),
+            exit_line=(NormalizedPointSchema(x=0.1, y=0.7), NormalizedPointSchema(x=0.9, y=0.7)),
+            in_direction=InDirection.ENTRY_TO_EXIT,
+            direction_mode=DirectionMode.BOTH,
+            lanes=[
+                CountingLaneSchema(
+                    id="gate_in",
+                    label="Gate IN",
+                    direction=Direction.IN,
+                    color="#10b981",
+                    entry_line=(
+                        NormalizedPointSchema(x=0.10, y=0.40),
+                        NormalizedPointSchema(x=0.45, y=0.40),
+                    ),
+                    exit_line=(
+                        NormalizedPointSchema(x=0.10, y=0.70),
+                        NormalizedPointSchema(x=0.45, y=0.70),
+                    ),
+                ),
+                CountingLaneSchema(
+                    id="gate_out",
+                    label="Gate OUT",
+                    direction=Direction.OUT,
+                    color="#f59e0b",
+                    entry_line=(
+                        NormalizedPointSchema(x=0.55, y=0.70),
+                        NormalizedPointSchema(x=0.90, y=0.70),
+                    ),
+                    exit_line=(
+                        NormalizedPointSchema(x=0.55, y=0.40),
+                        NormalizedPointSchema(x=0.90, y=0.40),
+                    ),
+                ),
+            ],
+        ),
+    )
+    counter = DoubleLineCounter(cfg)
+    t0 = datetime(2026, 12, 12, 8, 0, 0, tzinfo=UTC)
+
+    # Track 1: enters Gate IN top -> bottom (valid IN)
+    in_path = [(0.25, 0.30), (0.25, 0.50), (0.25, 0.65), (0.25, 0.80)]
+    # Track 2: exits Gate OUT bottom -> top (valid OUT)
+    out_path = [(0.72, 0.80), (0.72, 0.60), (0.72, 0.45), (0.72, 0.30)]
+    # Track 3: goes backwards on Gate IN (bottom -> top) -> must be ignored!
+    wrong_way = [(0.30, 0.82), (0.30, 0.62), (0.30, 0.48), (0.30, 0.25)]
+
+    collected = []
+    for step in range(4):
+        collected.extend(
+            counter.update(
+                [
+                    _moto(1, *in_path[step]),
+                    _moto(2, *out_path[step]),
+                    _moto(3, *wrong_way[step]),
+                ],
+                now_monotonic=step * 0.2,
+                captured_at_utc=t0,
+            )
+        )
+
+    assert len(collected) == 2
+    by_track = {ev.track_id: ev for ev in collected}
+    assert by_track[1].direction == Direction.IN
+    assert by_track[1].lane_code == "gate_in"
+    assert by_track[2].direction == Direction.OUT
+    assert by_track[2].lane_code == "gate_out"
+    assert counter.count_in == 1
+    assert counter.count_out == 1
+    assert counter.counts_by_lane == {"gate_in": 1, "gate_out": 1}
+
+
+def test_multi_lane_merge_two_in1_to_one_shared_in2_no_double_count() -> None:
+    shared_exit = (
+        NormalizedPointSchema(x=0.25, y=0.72),
+        NormalizedPointSchema(x=0.75, y=0.72),
+    )
+    cfg = CameraConfig(
+        camera_id="cam-merge",
+        site_id="site-mall",
+        gate_type=GateType.MOTORCYCLE,
+        min_track_frames=3,
+        counting_zone=CountingZoneSchema(
+            entry_line=(NormalizedPointSchema(x=0.1, y=0.35), NormalizedPointSchema(x=0.9, y=0.35)),
+            exit_line=shared_exit,
+            in_direction=InDirection.ENTRY_TO_EXIT,
+            direction_mode=DirectionMode.IN,
+            lanes=[
+                CountingLaneSchema(
+                    id="in1_left",
+                    label="IN 1 Left",
+                    direction=Direction.IN,
+                    color="#10b981",
+                    entry_line=(
+                        NormalizedPointSchema(x=0.08, y=0.36),
+                        NormalizedPointSchema(x=0.44, y=0.36),
+                    ),
+                    exit_line=shared_exit,
+                ),
+                CountingLaneSchema(
+                    id="in1_right",
+                    label="IN 1 Right",
+                    direction=Direction.IN,
+                    color="#a855f7",
+                    entry_line=(
+                        NormalizedPointSchema(x=0.56, y=0.36),
+                        NormalizedPointSchema(x=0.92, y=0.36),
+                    ),
+                    exit_line=shared_exit,
+                ),
+            ],
+        ),
+    )
+    counter = DoubleLineCounter(cfg)
+    t0 = datetime(2026, 12, 12, 8, 5, 0, tzinfo=UTC)
+
+    left_path = [(0.22, 0.25), (0.28, 0.45), (0.40, 0.65), (0.45, 0.82)]
+    right_path = [(0.78, 0.25), (0.70, 0.45), (0.58, 0.65), (0.55, 0.82)]
+
+    collected = []
+    for step in range(4):
+        objs = [
+            TrackedObject(
+                track_id=101,
+                bbox=BoundingBox(100, 100, 180, 220),
+                vehicle_type=VehicleType.MOTORCYCLE,
+                confidence=0.9,
+                anchor=NormalizedPoint(*left_path[step]),
+            ),
+            TrackedObject(
+                track_id=102,
+                bbox=BoundingBox(700, 100, 780, 220),
+                vehicle_type=VehicleType.MOTORCYCLE,
+                confidence=0.9,
+                anchor=NormalizedPoint(*right_path[step]),
+            ),
+        ]
+        collected.extend(counter.update(objs, now_monotonic=step * 0.2, captured_at_utc=t0))
+
+    assert len(collected) == 2
+    by_track = {ev.track_id: ev for ev in collected}
+    assert by_track[101].lane_code == "in1_left"
+    assert by_track[102].lane_code == "in1_right"
+    assert counter.count_in == 2
+    assert counter.counts_by_lane == {"in1_left": 1, "in1_right": 1}

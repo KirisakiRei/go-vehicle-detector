@@ -1,5 +1,6 @@
 import {
   Camera,
+  Clock,
   FileText,
   FlaskConical,
   KeyRound,
@@ -14,65 +15,68 @@ import {
   Video,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink } from "react-router-dom";
 import { useRealtimeEvents } from "../../api/useRealtimeEvents";
 import { useAuth } from "../../features/auth/AuthGate";
-import { PERMISSIONS, type Permission } from "../../features/auth/authTypes";
+import { PERMISSIONS } from "../../features/auth/authTypes";
 import { ChangePasswordModal } from "../../features/auth/ChangePasswordModal";
+import { useCameras } from "../../features/cameras/hooks/useCameras";
 import { cn } from "../../lib/cn";
+import { LanguageToggle, useI18n, type Locale } from "../../lib/i18n";
 import { runThemeTransition } from "../../lib/themeTransition";
 
 interface AppShellProps {
   children: ReactNode;
 }
 
-interface NavTabItem {
-  to: string;
-  label: string;
-  permission?: Permission;
-  end?: boolean;
-}
-
 const RAIL_ITEMS = [
-  { to: "/", label: "Dashboard", icon: LayoutGrid, permission: PERMISSIONS.DASHBOARD_VIEW, end: true },
-  { to: "/live", label: "Live Monitor", icon: Video, permission: PERMISSIONS.LIVE_MONITOR_VIEW, end: false },
-  { to: "/events", label: "Events", icon: FileText, permission: PERMISSIONS.EVENTS_VIEW, end: false },
-  { to: "/cameras", label: "Cameras", icon: Camera, permission: PERMISSIONS.CAMERAS_VIEW, end: false },
-  { to: "/sites", label: "Locations", icon: MapPin, permission: PERMISSIONS.SITES_VIEW, end: false },
-  { to: "/system", label: "System", icon: Server, permission: PERMISSIONS.SYSTEM_VIEW, end: false },
-  { to: "/users", label: "Access Control", icon: ShieldCheck, permission: PERMISSIONS.USERS_VIEW, end: false },
+  { to: "/", labelKey: "nav.dashboard" as const, icon: LayoutGrid, permission: PERMISSIONS.DASHBOARD_VIEW, end: true },
+  { to: "/live", labelKey: "nav.liveMonitor" as const, icon: Video, permission: PERMISSIONS.LIVE_MONITOR_VIEW, end: false },
+  { to: "/events", labelKey: "nav.events" as const, icon: FileText, permission: PERMISSIONS.EVENTS_VIEW, end: false },
+  { to: "/cameras", labelKey: "nav.cameras" as const, icon: Camera, permission: PERMISSIONS.CAMERAS_VIEW, end: false },
+  { to: "/sites", labelKey: "nav.locations" as const, icon: MapPin, permission: PERMISSIONS.SITES_VIEW, end: false },
+  { to: "/system", labelKey: "nav.system" as const, icon: Server, permission: PERMISSIONS.SYSTEM_VIEW, end: false },
+  { to: "/users", labelKey: "nav.accessControl" as const, icon: ShieldCheck, permission: PERMISSIONS.USERS_VIEW, end: false },
 ] as const;
 
 const LAB_RAIL_ITEM = {
   to: "/lab",
-  label: "Video Lab",
+  labelKey: "nav.videoLab" as const,
   icon: FlaskConical,
   permission: PERMISSIONS.VIDEO_LAB_VIEW,
   end: false,
 } as const;
 
-const MONITORING_TABS: NavTabItem[] = [
-  { to: "/", label: "Dashboard", permission: PERMISSIONS.DASHBOARD_VIEW, end: true },
-  { to: "/live", label: "Live Monitor", permission: PERMISSIONS.LIVE_MONITOR_VIEW },
-  { to: "/events", label: "Events", permission: PERMISSIONS.EVENTS_VIEW },
-];
+function HeaderClock({ locale }: { locale: Locale }) {
+  const [now, setNow] = useState(() => new Date());
 
-const INFRASTRUCTURE_TABS: NavTabItem[] = [
-  { to: "/cameras", label: "Cameras", permission: PERMISSIONS.CAMERAS_VIEW, end: true },
-  { to: "/sites", label: "Locations", permission: PERMISSIONS.SITES_VIEW },
-  { to: "/system", label: "System", permission: PERMISSIONS.SYSTEM_VIEW },
-  { to: "/users", label: "Access Control", permission: PERMISSIONS.USERS_VIEW },
-];
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1_000);
+    return () => window.clearInterval(id);
+  }, []);
 
-const LAB_TABS: NavTabItem[] = [
-  { to: "/lab", label: "Video Lab", permission: PERMISSIONS.VIDEO_LAB_VIEW, end: true },
-];
+  const tag = locale === "id" ? "id-ID" : "en-GB";
+  const datePart = new Intl.DateTimeFormat(tag, {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(now);
+  const timePart = new Intl.DateTimeFormat(tag, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(now);
 
-function formatGateShort(code: string): string {
-  if (code === "four_wheeler") return "R4+";
-  if (code === "motorcycle") return "Motorcycle";
-  if (code === "mixed") return "Mixed";
-  return code;
+  return (
+    <div className="inline-flex items-center gap-2 text-[13px] tabular-nums">
+      <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
+      <span className="font-medium text-[var(--ink-secondary)]">{datePart}</span>
+      <span aria-hidden="true" className="text-[var(--ink-muted)]">·</span>
+      <span className="font-semibold tracking-tight text-[var(--ink-primary)]">{timePart}</span>
+    </div>
+  );
 }
 
 function RailTooltip({
@@ -105,9 +109,15 @@ function RailTooltip({
 }
 
 export function AppShell({ children }: AppShellProps) {
+  const { t, locale } = useI18n();
   const realtimeStatus = useRealtimeEvents();
-  const location = useLocation();
   const { authEnabled, user, isSuperAdmin, can, logout } = useAuth();
+  const canReadCameras =
+    can(PERMISSIONS.CAMERAS_VIEW) ||
+    can(PERMISSIONS.DASHBOARD_VIEW) ||
+    can(PERMISSIONS.LIVE_MONITOR_VIEW) ||
+    can(PERMISSIONS.EVENTS_VIEW);
+  const camerasQuery = useCameras({ per_page: 100 }, { enabled: canReadCameras });
   const [accountOpen, setAccountOpen] = useState(false);
   const [changePwOpen, setChangePwOpen] = useState(false);
   const [instantRailTooltips, setInstantRailTooltips] = useState(false);
@@ -176,36 +186,33 @@ export function AppShell({ children }: AppShellProps) {
   const visibleRailItems = RAIL_ITEMS.filter((item) => can(item.permission));
   const showLabItem = can(LAB_RAIL_ITEM.permission);
 
-  const isLabGroup = location.pathname.startsWith("/lab");
-  const isInfrastructureGroup =
-    location.pathname.startsWith("/cameras") ||
-    location.pathname.startsWith("/sites") ||
-    location.pathname.startsWith("/system") ||
-    location.pathname.startsWith("/users");
-  const isCalibrating =
-    location.pathname.startsWith("/cameras/") && location.pathname.endsWith("/calibrate");
-
-  const rawHeaderTabs: NavTabItem[] = isLabGroup
-    ? LAB_TABS
-    : isInfrastructureGroup
-      ? isCalibrating
-        ? [...INFRASTRUCTURE_TABS, { to: location.pathname, label: "Calibration" }]
-        : INFRASTRUCTURE_TABS
-      : MONITORING_TABS;
-
-  const headerTabs = rawHeaderTabs.filter((tab) => !tab.permission || can(tab.permission));
   const LabIcon = LAB_RAIL_ITEM.icon;
+
+  const cameras = camerasQuery.data?.items ?? [];
+  const totalCameras = cameras.length;
+  const onlineCameras = cameras.filter((cam) => cam.status === "online").length;
+  const cameraStatusTarget = can(PERMISSIONS.LIVE_MONITOR_VIEW)
+    ? "/live"
+    : can(PERMISSIONS.CAMERAS_VIEW)
+      ? "/cameras"
+      : null;
 
   const siteScope = user.allowed_site_ids ?? [];
   const gateScope = user.allowed_gate_types ?? [];
   const hasScopeRestriction = !isSuperAdmin && (siteScope.length > 0 || gateScope.length > 0);
+  const formatGateShort = (code: string) => {
+    if (code === "four_wheeler") return t("common.fourWheeler");
+    if (code === "motorcycle") return t("common.motorcycle");
+    if (code === "mixed") return t("common.mixed");
+    return code;
+  };
   const scopeLabel = [
     siteScope.length > 0
       ? siteScope.length === 1
         ? siteScope[0]
-        : `${siteScope.length} Locations`
-      : "All Locations",
-    gateScope.length > 0 ? gateScope.map(formatGateShort).join(" · ") : "All Gates",
+        : t("shell.locationsCount", { count: siteScope.length })
+      : t("shell.allLocations"),
+    gateScope.length > 0 ? gateScope.map(formatGateShort).join(" · ") : t("shell.allGates"),
   ].join(" · ");
 
   function handleToggleTheme(triggerEl: HTMLButtonElement) {
@@ -234,7 +241,9 @@ export function AppShell({ children }: AppShellProps) {
           </svg>
 
           <nav className="relative z-10 flex flex-col items-center gap-1.5">
-            {visibleRailItems.map(({ to, label, icon: Icon, end }) => (
+            {visibleRailItems.map(({ to, labelKey, icon: Icon, end }) => {
+              const label = t(labelKey);
+              return (
               <NavLink
                 key={to}
                 to={to}
@@ -262,7 +271,8 @@ export function AppShell({ children }: AppShellProps) {
                   </>
                 )}
               </NavLink>
-            ))}
+              );
+            })}
 
             {showLabItem && (
               <>
@@ -270,7 +280,7 @@ export function AppShell({ children }: AppShellProps) {
                 <NavLink
                   to={LAB_RAIL_ITEM.to}
                   end={LAB_RAIL_ITEM.end}
-                  aria-label={LAB_RAIL_ITEM.label}
+                  aria-label={t(LAB_RAIL_ITEM.labelKey)}
                   className={({ isActive }) =>
                     cn(
                       "group relative flex h-10 w-10 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] active:scale-[0.96]",
@@ -289,7 +299,7 @@ export function AppShell({ children }: AppShellProps) {
                         )}
                         aria-hidden="true"
                       />
-                      <RailTooltip label={LAB_RAIL_ITEM.label} instant={instantRailTooltips} />
+                      <RailTooltip label={t(LAB_RAIL_ITEM.labelKey)} instant={instantRailTooltips} />
                     </>
                   )}
                 </NavLink>
@@ -301,7 +311,7 @@ export function AppShell({ children }: AppShellProps) {
           <button
             type="button"
             onClick={(e) => handleToggleTheme(e.currentTarget)}
-            aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+            aria-label={theme === "light" ? t("shell.darkMode") : t("shell.lightMode")}
             className="group relative z-10 flex h-10 w-10 items-center justify-center rounded-2xl text-slate-300/85 transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] hover:bg-white/10 hover:text-white active:scale-[0.96]"
           >
             {theme === "light" ? (
@@ -310,8 +320,8 @@ export function AppShell({ children }: AppShellProps) {
               <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
             )}
             <RailTooltip
-              label={theme === "light" ? "Dark Mode" : "Light Mode"}
-              hint={realtimeStatus === "live" ? "Live" : "Reconnecting"}
+              label={theme === "light" ? t("shell.darkMode") : t("shell.lightMode")}
+              hint={realtimeStatus === "live" ? t("shell.live") : t("shell.reconnecting")}
               instant={instantRailTooltips}
             />
           </button>
@@ -320,36 +330,86 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Main Content Workspace */}
       <div className="flex min-h-screen flex-col lg:pl-[76px]">
-        {/* Top Contextual Group Header Bar */}
+        {/* Top Operational Header Bar */}
         <header className="sticky top-0 z-20 border-b border-[var(--border-card)] bg-[var(--surface-canvas)]/92 backdrop-blur-md">
           <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
-            {/* Contextual Group Sub-Tabs (Desktop) */}
-            <nav aria-label="Section navigation" className="hidden items-center gap-6 lg:flex">
-              {headerTabs.map(({ to, label, end }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  end={end}
-                  className={({ isActive }) =>
-                    cn(
-                      "relative shrink-0 py-1.5 text-sm font-semibold transition-colors",
-                      isActive
-                        ? "text-[var(--ink-primary)] after:absolute after:right-0 after:-bottom-0.5 after:left-0 after:h-[2.5px] after:rounded-full after:bg-[var(--navy)] dark:after:bg-[var(--gold)]"
-                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
-                    )
-                  }
-                >
-                  {label}
-                </NavLink>
-              ))}
-            </nav>
+            {/* Left Operational Strip: Date/Time + Camera Online Status (Desktop) */}
+            <div className="hidden items-center gap-4 lg:flex">
+              <HeaderClock locale={locale} />
+
+              {canReadCameras && camerasQuery.data && (
+                <>
+                  <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-strong)]/70" />
+                  {cameraStatusTarget ? (
+                    <NavLink
+                      to={cameraStatusTarget}
+                      title={t("shell.camerasStatusTitle")}
+                      className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "h-2 w-2 rounded-full",
+                          totalCameras === 0
+                            ? "bg-[var(--ink-muted)]"
+                            : onlineCameras === totalCameras
+                              ? "bg-[var(--emerald)]"
+                              : onlineCameras > 0
+                                ? "bg-[var(--amber)]"
+                                : "bg-[var(--crimson)]",
+                        )}
+                      />
+                      <span className="tabular-nums">
+                        {totalCameras === 0
+                          ? t("dash.noCameras")
+                          : t("shell.camerasOnline", { online: onlineCameras, total: totalCameras })}
+                      </span>
+                    </NavLink>
+                  ) : (
+                    <span
+                      title={t("shell.camerasStatusTitle")}
+                      className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--ink-secondary)]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "h-2 w-2 rounded-full",
+                          totalCameras === 0
+                            ? "bg-[var(--ink-muted)]"
+                            : onlineCameras === totalCameras
+                              ? "bg-[var(--emerald)]"
+                              : onlineCameras > 0
+                                ? "bg-[var(--amber)]"
+                                : "bg-[var(--crimson)]",
+                        )}
+                      />
+                      <span className="tabular-nums">
+                        {totalCameras === 0
+                          ? t("dash.noCameras")
+                          : t("shell.camerasOnline", { online: onlineCameras, total: totalCameras })}
+                      </span>
+                    </span>
+                  )}
+                </>
+              )}
+
+              {realtimeStatus === "reconnecting" && (
+                <>
+                  <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-strong)]/70" />
+                  <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--amber)]">
+                    <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-[var(--amber)]" />
+                    <span>{t("shell.reconnecting")}</span>
+                  </span>
+                </>
+              )}
+            </div>
 
             {/* Mobile Horizontal Nav */}
             <nav
               aria-label="Mobile navigation"
               className="flex items-center gap-4 overflow-x-auto lg:hidden"
             >
-              {[...visibleRailItems, ...(showLabItem ? [LAB_RAIL_ITEM] : [])].map(({ to, label, end }) => (
+              {[...visibleRailItems, ...(showLabItem ? [LAB_RAIL_ITEM] : [])].map(({ to, labelKey, end }) => (
                 <NavLink
                   key={to}
                   to={to}
@@ -363,22 +423,24 @@ export function AppShell({ children }: AppShellProps) {
                     )
                   }
                 >
-                  {label}
+                  {t(labelKey)}
                 </NavLink>
               ))}
             </nav>
 
-            {/* Right Controls: Scope Indicator + Icon-Only Account Menu */}
+            {/* Right Controls: Scope + Language + Account */}
             <div className="flex items-center gap-2.5">
               {hasScopeRestriction && (
                 <span
-                  title={`Active visibility scope: ${scopeLabel}`}
+                  title={`${t("shell.scope")}: ${scopeLabel}`}
                   className="hidden items-center gap-1.5 rounded-xl border border-[var(--gold)]/35 bg-[var(--gold-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--amber)] sm:inline-flex"
                 >
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="max-w-[200px] truncate">{scopeLabel}</span>
                 </span>
               )}
+
+              <LanguageToggle />
 
               {/* Icon-Only Account Popover Trigger */}
               <div className="relative" ref={accountMenuRef}>
@@ -387,7 +449,7 @@ export function AppShell({ children }: AppShellProps) {
                   onClick={() => setAccountOpen((prev) => !prev)}
                   aria-expanded={accountOpen}
                   aria-haspopup="menu"
-                  aria-label="Account menu"
+                  aria-label={t("shell.accountMenu")}
                   title={user.full_name}
                   className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] text-[var(--ink-primary)] transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[var(--gold)] hover:bg-[var(--surface-sand)] active:scale-[0.96]"
                 >
@@ -407,7 +469,7 @@ export function AppShell({ children }: AppShellProps) {
                       </div>
                       {hasScopeRestriction && (
                         <div className="mt-1.5 text-[11px] font-medium text-[var(--amber)]">
-                          Scope: {scopeLabel}
+                          {t("shell.scope")}: {scopeLabel}
                         </div>
                       )}
                     </div>
@@ -424,7 +486,7 @@ export function AppShell({ children }: AppShellProps) {
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand)]"
                         >
                           <KeyRound className="h-3.5 w-3.5 text-[var(--ink-secondary)]" aria-hidden="true" />
-                          <span>Change Password</span>
+                          <span>{t("shell.changePassword")}</span>
                         </button>
                       )}
 
@@ -439,13 +501,13 @@ export function AppShell({ children }: AppShellProps) {
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[var(--crimson)] transition-colors hover:bg-[var(--crimson-soft)]"
                         >
                           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Sign Out</span>
+                          <span>{t("shell.signOut")}</span>
                         </button>
                       )}
 
                       {!authEnabled && (
                         <div className="px-3 py-1.5 text-[11px] text-[var(--ink-muted)]">
-                          Local dev mode (authentication disabled)
+                          {t("shell.localDevMode")}
                         </div>
                       )}
                     </div>

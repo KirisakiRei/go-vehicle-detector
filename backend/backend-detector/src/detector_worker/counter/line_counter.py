@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
-from detector_worker.config.camera_schema import CameraConfig, CountingBranchSchema
+from detector_worker.config.camera_schema import (
+    CameraConfig,
+    CountingBranchSchema,
+    CountingLaneSchema,
+)
 from detector_worker.counter.geometry import (
     bbox_iou,
     point_distance,
@@ -62,6 +66,10 @@ class _TrackState:
     pending_branch: CountingBranchSchema | None = None
     origin_outside_branch: bool = False
     local_branch_crossed: CountingBranchSchema | None = None
+    armed_lane_ids: set[str] = field(default_factory=set)
+    origin_outside_lane_ids: set[str] = field(default_factory=set)
+    local_lane_crossed: CountingLaneSchema | None = None
+    pending_lane: CountingLaneSchema | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +80,21 @@ class _OrientedBranch:
 
     def oriented_distance(self, point: NormalizedPoint) -> float:
         return signed_distance_to_line(point, self.segment[0], self.segment[1]) * self.forward_sign
+
+
+@dataclass(frozen=True, slots=True)
+class _OrientedLane:
+    lane: CountingLaneSchema
+    entry_segment: tuple[NormalizedPoint, NormalizedPoint]
+    exit_segment: tuple[NormalizedPoint, NormalizedPoint]
+    entry_mid: NormalizedPoint
+    exit_forward_sign: float
+
+    def oriented_exit_distance(self, point: NormalizedPoint) -> float:
+        return (
+            signed_distance_to_line(point, self.exit_segment[0], self.exit_segment[1])
+            * self.exit_forward_sign
+        )
 
 
 class DoubleLineCounter:
@@ -100,6 +123,26 @@ class DoubleLineCounter:
                 _OrientedBranch(branch=branch, segment=seg, forward_sign=forward_sign)
             )
         self._branches: tuple[_OrientedBranch, ...] = tuple(oriented_branches)
+        oriented_lanes: list[_OrientedLane] = []
+        for lane in camera_config.counting_zone.lanes:
+            l_entry = lane.entry_segment()
+            l_exit = lane.exit_segment()
+            l_entry_mid = NormalizedPoint(
+                x=(l_entry[0].x + l_entry[1].x) * 0.5,
+                y=(l_entry[0].y + l_entry[1].y) * 0.5,
+            )
+            l_entry_dist = signed_distance_to_line(l_entry_mid, l_exit[0], l_exit[1])
+            l_forward_sign = -1.0 if l_entry_dist >= 0.0 else 1.0
+            oriented_lanes.append(
+                _OrientedLane(
+                    lane=lane,
+                    entry_segment=l_entry,
+                    exit_segment=l_exit,
+                    entry_mid=l_entry_mid,
+                    exit_forward_sign=l_forward_sign,
+                )
+            )
+        self._lanes: tuple[_OrientedLane, ...] = tuple(oriented_lanes)
         self._in_direction = camera_config.counting_zone.in_direction
         self._direction_mode = camera_config.counting_zone.direction_mode
         self._min_track_frames = camera_config.min_track_frames
@@ -118,9 +161,10 @@ class DoubleLineCounter:
             VehicleType.FOUR_WHEELER.value: {Direction.IN.value: 0, Direction.OUT.value: 0},
             VehicleType.MOTORCYCLE.value: {Direction.IN.value: 0, Direction.OUT.value: 0},
         }
-        self.counts_by_lane: dict[str, int] = {
-            ob.branch.id: 0 for ob in self._branches
-        }
+        if self._lanes:
+            self.counts_by_lane: dict[str, int] = {ol.lane.id: 0 for ol in self._lanes}
+        else:
+            self.counts_by_lane = {ob.branch.id: 0 for ob in self._branches}
 
     @property
     def active_track_count(self) -> int:
@@ -190,12 +234,14 @@ class DoubleLineCounter:
         state = self._track_states.get(obj.track_id)
         if state is None:
             origin_outside = self._is_origin_outside_any_branch(obj.anchor)
+            origin_outside_lanes = self._find_lanes_origin_outside(obj.anchor)
             self._track_states[obj.track_id] = _TrackState(
                 frame_count=1,
                 first_point=obj.anchor,
                 last_point=obj.anchor,
                 last_seen_monotonic=now_monotonic,
                 origin_outside_branch=origin_outside,
+                origin_outside_lane_ids=origin_outside_lanes,
             )
             return None
 
@@ -210,6 +256,11 @@ class DoubleLineCounter:
             or point_in_polygon(obj.anchor, self._roi_polygon)
         ):
             return None
+
+        if self._lanes:
+            return self._process_multi_lane(
+                obj, state, prev_point, now_monotonic, captured_at_utc
+            )
 
         if self._branches:
             return self._process_multi_branch(
@@ -250,6 +301,120 @@ class DoubleLineCounter:
             if -0.25 <= u <= 1.25 and ob.oriented_distance(point) > _OUTSIDE_ORIGIN_MARGIN:
                 return True
         return False
+
+    def _find_lanes_origin_outside(self, point: NormalizedPoint) -> set[str]:
+        outside: set[str] = set()
+        for ol in self._lanes:
+            u = _segment_projection_u(point, ol.exit_segment[0], ol.exit_segment[1])
+            if -0.25 <= u <= 1.25 and ol.oriented_exit_distance(point) > _OUTSIDE_ORIGIN_MARGIN:
+                outside.add(ol.lane.id)
+        return outside
+
+    def _process_multi_lane(
+        self,
+        obj: TrackedObject,
+        state: _TrackState,
+        prev_point: NormalizedPoint,
+        now_monotonic: float,
+        captured_at_utc: datetime,
+    ) -> CrossingEvent | None:
+        if state.pending_lane is None:
+            armed_match: _OrientedLane | None = None
+            armed_match_t: float | None = None
+            unarmed_matches: list[tuple[float, _OrientedLane]] = []
+
+            for ol in self._lanes:
+                t_entry = segment_intersection_t(
+                    prev_point,
+                    obj.anchor,
+                    ol.entry_segment[0],
+                    ol.entry_segment[1],
+                )
+                t_exit = segment_intersection_t(
+                    prev_point,
+                    obj.anchor,
+                    ol.exit_segment[0],
+                    ol.exit_segment[1],
+                )
+
+                # Same-frame fast crossing: entry -> exit within one frame step.
+                if t_entry is not None and t_exit is not None and t_entry < t_exit:
+                    state.armed_lane_ids.add(ol.lane.id)
+                    if armed_match_t is None or t_exit < armed_match_t:
+                        armed_match = ol
+                        armed_match_t = t_exit
+                    continue
+
+                if t_entry is not None:
+                    state.armed_lane_ids.add(ol.lane.id)
+
+                if t_exit is None:
+                    continue
+
+                prev_d = ol.oriented_exit_distance(prev_point)
+                curr_d = ol.oriented_exit_distance(obj.anchor)
+                if prev_d > 0.0 and curr_d < 0.0 and ol.lane.id not in state.armed_lane_ids:
+                    # Reverse crossing from outside the exit line into the corridor; ignore.
+                    state.origin_outside_lane_ids.add(ol.lane.id)
+                    continue
+
+                if curr_d >= prev_d:
+                    if ol.lane.id in state.armed_lane_ids:
+                        if armed_match_t is None or t_exit < armed_match_t:
+                            armed_match = ol
+                            armed_match_t = t_exit
+                    elif ol.lane.id not in state.origin_outside_lane_ids:
+                        unarmed_matches.append((t_exit, ol))
+
+            if armed_match is not None:
+                state.pending_lane = armed_match.lane
+            elif unarmed_matches and not state.armed_lane_ids:
+                # ID-switch recovery: choose lane with earliest exit crossing (tie-break by entry proximity).
+                unarmed_matches.sort(
+                    key=lambda item: (item[0], point_distance(state.first_point, item[1].entry_mid))
+                )
+                state.local_lane_crossed = unarmed_matches[0][1].lane
+
+            if state.pending_lane is None and state.local_lane_crossed is not None:
+                matched_ol = next(
+                    (ol for ol in self._lanes if ol.lane.id == state.local_lane_crossed.id),
+                    None,
+                )
+                if matched_ol is not None:
+                    curr_d = matched_ol.oriented_exit_distance(obj.anchor)
+                    if (
+                        curr_d >= _LOCAL_HYSTERESIS_MARGIN
+                        and point_distance(state.first_point, obj.anchor) >= _LOCAL_MIN_NET_TRAVEL
+                    ):
+                        state.pending_lane = state.local_lane_crossed
+                    elif curr_d < -_LOCAL_HYSTERESIS_MARGIN:
+                        state.local_lane_crossed = None
+
+        if state.pending_lane is None:
+            return None
+
+        if state.frame_count < self._min_track_frames:
+            return None
+
+        lane = state.pending_lane
+        direction = lane.direction
+        if self._is_spatial_duplicate(direction.value, now_monotonic, obj.bbox, obj.anchor):
+            self._counted_tracks[obj.track_id] = now_monotonic
+            del self._track_states[obj.track_id]
+            return None
+
+        self._counted_tracks[obj.track_id] = now_monotonic
+        self._record_recent_event(direction.value, now_monotonic, obj.bbox, obj.anchor)
+        del self._track_states[obj.track_id]
+        self._increment_counters(obj.vehicle_type, direction)
+        self.counts_by_lane[lane.id] = self.counts_by_lane.get(lane.id, 0) + 1
+        return self._build_event(
+            obj,
+            direction,
+            captured_at_utc,
+            lane_code=lane.id,
+            lane_label=lane.label,
+        )
 
     def _is_spatial_duplicate(
         self,

@@ -151,6 +151,8 @@ class DebugVideoAnnotator:
             branch.id: _hex_to_bgr(branch.color, _COLOR_EXIT)
             for branch in camera_config.counting_zone.branches
         }
+        for lane in camera_config.counting_zone.lanes:
+            self._branch_colors[lane.id] = _hex_to_bgr(lane.color, _COLOR_EXIT)
         self._trails: dict[int, deque[tuple[int, int]]] = {}
         self._counted_tracks: dict[int, tuple[str, tuple[int, int, int]]] = {}
 
@@ -196,6 +198,42 @@ class DebugVideoAnnotator:
         cv2.polylines(canvas, [pixel_pts], isClosed=True, color=_COLOR_ROI, thickness=2)
 
     def _draw_counting_zone(self, canvas: npt.NDArray[np.uint8]) -> None:
+        if self._config.counting_zone.lanes:
+            for lane in self._config.counting_zone.lanes:
+                ea, eb = lane.entry_segment()
+                xa, xb = lane.exit_segment()
+                ep1 = normalized_to_pixel(ea, self._width, self._height)
+                ep2 = normalized_to_pixel(eb, self._width, self._height)
+                xp1 = normalized_to_pixel(xa, self._width, self._height)
+                xp2 = normalized_to_pixel(xb, self._width, self._height)
+                color = _hex_to_bgr(lane.color, _COLOR_EXIT)
+                cv2.line(canvas, ep1, ep2, _COLOR_ENTRY, 2, cv2.LINE_AA)
+                cv2.line(canvas, xp1, xp2, color, 3, cv2.LINE_AA)
+                e_mid = ((ep1[0] + ep2[0]) // 2, (ep1[1] + ep2[1]) // 2)
+                x_mid = ((xp1[0] + xp2[0]) // 2, (xp1[1] + xp2[1]) // 2)
+                cv2.arrowedLine(canvas, e_mid, x_mid, color, 2, cv2.LINE_AA, tipLength=0.14)
+                cv2.putText(
+                    canvas,
+                    f"{lane.label.upper()} 1",
+                    (ep1[0] + 6, max(18, ep1[1] - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.48,
+                    _COLOR_ENTRY,
+                    2,
+                    cv2.LINE_AA,
+                )
+                cv2.putText(
+                    canvas,
+                    f"{lane.label.upper()} ({lane.direction.value.upper()})",
+                    (xp1[0] + 6, max(18, xp1[1] - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    color,
+                    2,
+                    cv2.LINE_AA,
+                )
+            return
+
         entry_a, entry_b = self._config.counting_zone.entry_segment()
         ep1 = normalized_to_pixel(entry_a, self._width, self._height)
         ep2 = normalized_to_pixel(entry_b, self._width, self._height)
@@ -299,8 +337,10 @@ class DebugVideoAnnotator:
         *,
         counts_by_lane: Mapping[str, int] | None = None,
     ) -> None:
+        lanes = self._config.counting_zone.lanes
         branches = self._config.counting_zone.branches
-        branch_lines = len(branches) if branches else 0
+        hud_items = lanes if lanes else branches
+        branch_lines = len(hud_items) if hud_items else 0
         x1, y1, x2 = 12, 12, 336
         y2 = 98 + (branch_lines * 22) + (34 if self._watermark else 0)
 
@@ -321,7 +361,16 @@ class DebugVideoAnnotator:
         )
 
         mode = self._config.counting_zone.direction_mode
-        if branches or mode == DirectionMode.IN:
+        if lanes:
+            has_in = any(lane.direction.value == "in" for lane in lanes)
+            has_out = any(lane.direction.value == "out" for lane in lanes)
+            if has_in and has_out:
+                count_text = f"IN: {count_in}   OUT: {count_out}"
+            elif has_out:
+                count_text = f"TOTAL OUT: {count_out}"
+            else:
+                count_text = f"TOTAL IN: {count_in}"
+        elif branches or mode == DirectionMode.IN:
             count_text = f"TOTAL IN: {count_in}"
         elif mode == DirectionMode.OUT:
             count_text = f"OUT: {count_out}"
@@ -339,20 +388,36 @@ class DebugVideoAnnotator:
         )
 
         cursor_y = 87
-        for branch in branches:
-            branch_count = (counts_by_lane or {}).get(branch.id, 0)
-            color = _hex_to_bgr(branch.color, _COLOR_EXIT)
-            cv2.putText(
-                canvas,
-                f"{branch.label}: {branch_count}",
-                (26, cursor_y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.52,
-                color,
-                2,
-                cv2.LINE_AA,
-            )
-            cursor_y += 22
+        if lanes:
+            for lane in lanes:
+                lane_count = (counts_by_lane or {}).get(lane.id, 0)
+                color = _hex_to_bgr(lane.color, _COLOR_EXIT)
+                cv2.putText(
+                    canvas,
+                    f"{lane.label} ({lane.direction.value.upper()}): {lane_count}",
+                    (26, cursor_y),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.52,
+                    color,
+                    2,
+                    cv2.LINE_AA,
+                )
+                cursor_y += 22
+        else:
+            for branch in branches:
+                branch_count = (counts_by_lane or {}).get(branch.id, 0)
+                color = _hex_to_bgr(branch.color, _COLOR_EXIT)
+                cv2.putText(
+                    canvas,
+                    f"{branch.label}: {branch_count}",
+                    (26, cursor_y),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.52,
+                    color,
+                    2,
+                    cv2.LINE_AA,
+                )
+                cursor_y += 22
 
         cv2.putText(
             canvas,

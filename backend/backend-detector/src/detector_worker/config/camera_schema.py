@@ -8,7 +8,13 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from detector_worker.domain.errors import ConfigurationError
-from detector_worker.domain.types import DirectionMode, GateType, InDirection, NormalizedPoint
+from detector_worker.domain.types import (
+    Direction,
+    DirectionMode,
+    GateType,
+    InDirection,
+    NormalizedPoint,
+)
 
 _MIN_SEGMENT_LENGTH_SQ = 1e-6
 
@@ -44,6 +50,34 @@ class CountingBranchSchema(BaseModel):
         return (self.line[0].to_domain(), self.line[1].to_domain())
 
 
+class CountingLaneSchema(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=120)
+    direction: Direction = Direction.IN
+    color: str = Field(default="#10b981", max_length=32)
+    entry_line: tuple[NormalizedPointSchema, NormalizedPointSchema]
+    exit_line: tuple[NormalizedPointSchema, NormalizedPointSchema]
+
+    @field_validator("entry_line", "exit_line")
+    @classmethod
+    def validate_non_degenerate_lane_line(
+        cls,
+        line: tuple[NormalizedPointSchema, NormalizedPointSchema],
+    ) -> tuple[NormalizedPointSchema, NormalizedPointSchema]:
+        start, end = line
+        dx = end.x - start.x
+        dy = end.y - start.y
+        if (dx * dx + dy * dy) < _MIN_SEGMENT_LENGTH_SQ:
+            raise ValueError("lane virtual line endpoints must not coincide")
+        return line
+
+    def entry_segment(self) -> tuple[NormalizedPoint, NormalizedPoint]:
+        return (self.entry_line[0].to_domain(), self.entry_line[1].to_domain())
+
+    def exit_segment(self) -> tuple[NormalizedPoint, NormalizedPoint]:
+        return (self.exit_line[0].to_domain(), self.exit_line[1].to_domain())
+
+
 class CountingZoneSchema(BaseModel):
     entry_line: tuple[NormalizedPointSchema, NormalizedPointSchema]
     exit_line: tuple[NormalizedPointSchema, NormalizedPointSchema]
@@ -51,6 +85,7 @@ class CountingZoneSchema(BaseModel):
     direction_mode: DirectionMode = DirectionMode.BOTH
     show_lines_overlay: bool = True
     branches: list[CountingBranchSchema] = Field(default_factory=list)
+    lanes: list[CountingLaneSchema] = Field(default_factory=list, max_length=6)
 
     @field_validator("entry_line", "exit_line")
     @classmethod
@@ -72,6 +107,11 @@ class CountingZoneSchema(BaseModel):
             if branch.id in seen:
                 raise ValueError(f"duplicate branch id in counting_zone: {branch.id}")
             seen.add(branch.id)
+        seen_lanes: set[str] = set()
+        for lane in self.lanes:
+            if lane.id in seen_lanes:
+                raise ValueError(f"duplicate lane id in counting_zone: {lane.id}")
+            seen_lanes.add(lane.id)
         return self
 
     def entry_segment(self) -> tuple[NormalizedPoint, NormalizedPoint]:

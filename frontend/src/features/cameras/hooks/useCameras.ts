@@ -12,10 +12,11 @@ export const cameraKeys = {
   detail: (cameraId: string) => [...cameraKeys.all, "detail", cameraId] as const,
 };
 
-export function useCameras(params: ListCamerasParams = {}) {
+export function useCameras(params: ListCamerasParams = {}, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: cameraKeys.list(params),
     queryFn: ({ signal }) => camerasApi.list(params, signal),
+    enabled: options?.enabled ?? true,
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
   });

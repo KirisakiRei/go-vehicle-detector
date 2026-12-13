@@ -2,6 +2,8 @@ import { Eye, EyeOff, Loader2, Moon, Sun } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
 import { toast } from "../../components/ui/Toast";
+import { getFriendlyError } from "../../lib/errorMessage";
+import { LanguageToggle, useI18n, type Locale } from "../../lib/i18n";
 import { runThemeTransition } from "../../lib/themeTransition";
 import { GateIsometricFigure } from "./GateIsometricFigure";
 
@@ -21,11 +23,17 @@ function formatCooldown(totalSeconds: number): string {
   return rem === 0 ? `${mins}m` : `${mins}m ${String(rem).padStart(2, "0")}s`;
 }
 
-function formatReadableWait(totalSeconds: number): string {
+function formatReadableWait(totalSeconds: number, locale: Locale): string {
   const sec = Math.max(1, Math.ceil(totalSeconds));
   if (sec >= 60) {
     const mins = Math.ceil(sec / 60);
+    if (locale === "id") {
+      return `${mins} menit`;
+    }
     return `${mins} ${mins === 1 ? "minute" : "minutes"}`;
+  }
+  if (locale === "id") {
+    return `${sec} detik`;
   }
   return `${sec} ${sec === 1 ? "second" : "seconds"}`;
 }
@@ -48,6 +56,7 @@ function resolveCooldownSeconds(err: ApiError): number {
 }
 
 export function LoginPage({ onLogin }: LoginPageProps) {
+  const { locale, t } = useI18n();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -87,7 +96,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
 
     const cleanUser = username.trim();
     if (!cleanUser || !password) {
-      toast.warning("Missing credentials", "Enter both your username and password.");
+      toast.warning(t("login.missingCreds"), t("login.missingCredsDesc"));
       return;
     }
 
@@ -102,18 +111,15 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           const waitSec = resolveCooldownSeconds(err);
           setCooldownSeconds(waitSec);
           toast.warning(
-            "Sign-in temporarily restricted",
-            `Too many attempts. Try again in ${formatReadableWait(waitSec)}.`,
+            t("login.tempRestricted"),
+            t("login.waitBeforeRetry", { time: formatReadableWait(waitSec, locale) }),
             6500,
           );
         } else {
-          toast.error("Authentication failed", err.message);
+          toast.error(t("login.authFailed"), getFriendlyError(err, locale));
         }
       } else {
-        toast.error(
-          "Connection failed",
-          "Unable to reach the server. Check your connection and try again.",
-        );
+        toast.error(t("login.connectionFailed"), t("login.connectionFailedDesc"));
       }
     } finally {
       setSubmitting(false);
@@ -134,13 +140,14 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         }}
       />
 
-      {/* Minimal Icon-Only Theme Toggle with Radial Clip-Path Transition */}
-      <header className="relative z-10 mx-auto flex w-full max-w-[1060px] items-center justify-end px-6 pt-7 sm:px-10">
+      {/* Minimal Top Bar: Language Toggle + Theme Toggle */}
+      <header className="relative z-10 mx-auto flex w-full max-w-[1060px] items-center justify-end gap-2.5 px-6 pt-7 sm:px-10">
+        <LanguageToggle />
         <button
           type="button"
           onClick={(e) => handleToggleTheme(e.currentTarget)}
-          aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
-          title={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+          aria-label={theme === "light" ? t("shell.darkMode") : t("shell.lightMode")}
+          title={theme === "light" ? t("shell.darkMode") : t("shell.lightMode")}
           className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-canvas)] text-[var(--ink-secondary)] transition-[transform,color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:border-[var(--gold)] hover:text-[var(--ink-primary)] active:scale-[0.94]"
         >
           {theme === "light" ? (
@@ -215,13 +222,13 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           {/* Right Column: Clean Form */}
           <div className="mx-auto w-full max-w-[368px] lg:mr-0 lg:ml-auto">
             <h2 className="text-[1.6rem] leading-tight font-bold tracking-tight text-[var(--ink-primary)]">
-              Sign in to Dashboard
+              {t("login.title")}
             </h2>
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-4" noValidate>
               <div>
                 <label htmlFor="login-username" className="sr-only">
-                  Username
+                  {t("cam.username")}
                 </label>
                 <input
                   id="login-username"
@@ -233,14 +240,14 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                   autoFocus
                   required
                   disabled={submitting || isCoolingDown}
-                  placeholder="Enter Username"
+                  placeholder={t("login.usernamePlaceholder")}
                   className="w-full rounded-xl border border-transparent bg-[var(--surface-canvas)] px-4 py-3.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition-[border-color,background-color] duration-150 focus:border-[var(--gold)] focus:bg-[var(--surface-card)] focus:outline-none disabled:opacity-60"
                 />
               </div>
 
               <div>
                 <label htmlFor="login-password" className="sr-only">
-                  Password
+                  {t("login.passwordPlaceholder")}
                 </label>
                 <div className="relative">
                   <input
@@ -252,13 +259,13 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                     autoComplete="current-password"
                     required
                     disabled={submitting || isCoolingDown}
-                    placeholder="Password"
+                    placeholder={t("login.passwordPlaceholder")}
                     className="w-full rounded-xl border border-transparent bg-[var(--surface-canvas)] py-3.5 pr-11 pl-4 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition-[border-color,background-color] duration-150 focus:border-[var(--gold)] focus:bg-[var(--surface-card)] focus:outline-none disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
                     className="absolute top-1/2 right-3 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)]"
                   >
                     {showPassword ? (
@@ -279,12 +286,12 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                   {submitting ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--gold)]" aria-hidden="true" />
-                      <span>Signing in...</span>
+                      <span>{t("login.signingIn")}</span>
                     </>
                   ) : isCoolingDown ? (
-                    <span>Try again in {formatCooldown(cooldownSeconds)}</span>
+                    <span>{t("login.tryAgainIn", { time: formatCooldown(cooldownSeconds) })}</span>
                   ) : (
-                    <span>Sign In</span>
+                    <span>{t("login.signIn")}</span>
                   )}
                 </button>
               </div>

@@ -1,6 +1,7 @@
 import { VideoOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "../../../components/ui/Badge";
+import { useI18n } from "../../../lib/i18n";
 import {
   acquireStreamSession,
   peekStreamState,
@@ -27,6 +28,7 @@ export function LiveStreamPlayer({
   hideStatusBadge = false,
   onStateChange,
 }: LiveStreamPlayerProps) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [state, setState] = useState<StreamState>(() => peekStreamState(webrtcUrl));
 
@@ -66,7 +68,7 @@ export function LiveStreamPlayer({
         className={`flex flex-col items-center justify-center gap-2 bg-slate-900 text-slate-400 ${className ?? ""}`}
       >
         <VideoOff className="h-6 w-6" aria-hidden="true" />
-        <p className="text-xs font-medium">No WebRTC stream URL configured</p>
+        <p className="text-xs font-medium">{t("rail.noWebrtc")}</p>
       </div>
     );
   }

@@ -104,7 +104,7 @@ describe("UsersPage", () => {
     expect(screen.getByText("Motorcycle")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Roles/i }));
-    expect(await screen.findByText("Defined Roles")).toBeInTheDocument();
+    expect(await screen.findByText("Roles")).toBeInTheDocument();
     expect(screen.getByText("Live Monitor")).toBeInTheDocument();
   });
 
@@ -115,6 +115,6 @@ describe("UsersPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /New User/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText("Create User Account")).toBeInTheDocument();
-    expect(screen.getByText(/Visibility Scope \(Location & Gate Isolation\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Data Access Limits/i)).toBeInTheDocument();
   });
 });

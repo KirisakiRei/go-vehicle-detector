@@ -15,16 +15,23 @@ import { useState } from "react";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
-import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { EmptyState, LoadingState, UnavailableState, useErrorToast } from "../../../components/ui/States";
 import { formatLocalDateTime } from "../../../lib/format";
+import { useI18n } from "../../../lib/i18n";
 import { systemApi, type WorkerTelemetry } from "../api/systemApi";
 
-function formatUptime(seconds: number): string {
+function formatUptime(seconds: number, locale: "en" | "id" = "en"): string {
   const safe = Math.max(0, Math.floor(seconds));
   const days = Math.floor(safe / 86400);
   const hours = Math.floor((safe % 86400) / 3600);
   const mins = Math.floor((safe % 3600) / 60);
   const secs = safe % 60;
+  if (locale === "id") {
+    if (days > 0) return `${days} hr ${hours} jam ${mins} mnt`;
+    if (hours > 0) return `${hours} jam ${mins} mnt`;
+    if (mins > 0) return `${mins} mnt ${secs} dtk`;
+    return `${secs} dtk`;
+  }
   if (days > 0) return `${days}d ${hours}h ${mins}m`;
   if (hours > 0) return `${hours}h ${mins}m`;
   if (mins > 0) return `${mins}m ${secs}s`;
@@ -67,6 +74,7 @@ function UsageBar({ percent }: { percent: number }) {
 }
 
 function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
+  const { t, locale } = useI18n();
   const isOnline = worker.status === "online";
   const hasVram =
     typeof worker.vram_used_mb === "number" &&
@@ -88,11 +96,11 @@ function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
               <span
                 className={`h-1.5 w-1.5 rounded-full ${isOnline ? "bg-[var(--emerald)]" : "bg-[var(--crimson)]"}`}
               />
-              {isOnline ? "Online" : "Stale"}
+              {isOnline ? t("status.online") : t("status.stale")}
             </Badge>
           </div>
           <p className="mt-1 truncate text-xs text-[var(--ink-secondary)]">
-            {worker.gpu_name || "CPU / GPU telemetry unavailable"}
+            {worker.gpu_name || t("sys.gpuUnavailable")}
           </p>
         </div>
 
@@ -108,7 +116,7 @@ function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
         <div>
           <span className="flex items-center gap-1 text-[11px] font-medium text-[var(--ink-secondary)]">
             <Camera className="h-3 w-3" aria-hidden="true" />
-            Active Cameras
+            {t("sys.activeCameras")}
           </span>
           <p className="mt-0.5 text-lg font-bold text-[var(--ink-primary)]">
             {worker.active_cameras}
@@ -117,7 +125,7 @@ function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
         <div>
           <span className="flex items-center gap-1 text-[11px] font-medium text-[var(--ink-secondary)]">
             <Activity className="h-3 w-3" aria-hidden="true" />
-            Total Throughput
+            {t("sys.avgFps")}
           </span>
           <p className="mt-0.5 text-lg font-bold text-[var(--ink-primary)]">
             {worker.total_effective_fps.toFixed(1)}{" "}
@@ -130,7 +138,7 @@ function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
         {typeof worker.gpu_util_pct === "number" && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--ink-secondary)]">GPU Utilization</span>
+              <span className="font-medium text-[var(--ink-secondary)]">{t("sys.gpuLoad")}</span>
               <span className="font-semibold text-[var(--ink-primary)]">
                 {worker.gpu_util_pct.toFixed(1)}%
               </span>
@@ -142,7 +150,7 @@ function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
         {hasVram && vramPct !== null && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--ink-secondary)]">GPU VRAM</span>
+              <span className="font-medium text-[var(--ink-secondary)]">{t("sys.vram")}</span>
               <span className="font-semibold text-[var(--ink-primary)]">
                 {Math.round(worker.vram_used_mb!)} / {Math.round(worker.vram_total_mb!)} MB (
                 {vramPct.toFixed(0)}%)
@@ -154,13 +162,14 @@ function WorkerCard({ worker }: { worker: WorkerTelemetry }) {
       </div>
 
       <p className="mt-4 border-t border-[var(--border-card)] pt-3 text-[11px] text-[var(--ink-secondary)]">
-        Last heartbeat: {formatLocalDateTime(worker.last_seen_at)}
+        {t("sys.lastHeartbeat")}: {formatLocalDateTime(worker.last_seen_at, locale)}
       </p>
     </Card>
   );
 }
 
 export function SystemMonitoringPage() {
+  const { t, locale } = useI18n();
   const [autoRefresh, setAutoRefresh] = useState(true);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
@@ -169,14 +178,16 @@ export function SystemMonitoringPage() {
     refetchInterval: autoRefresh ? 5_000 : false,
   });
 
+  useErrorToast(error, t("sys.loadFailed"));
+
   if (isLoading) {
-    return <LoadingState label="Collecting host and worker telemetry..." />;
+    return <LoadingState label={t("sys.loading")} />;
   }
 
   if (error || !data) {
     return (
-      <ErrorBanner
-        message={error instanceof Error ? error.message : "Failed to load system metrics"}
+      <UnavailableState
+        title={t("sys.loadFailed")}
         onRetry={() => void refetch()}
       />
     );
@@ -192,15 +203,14 @@ export function SystemMonitoringPage() {
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
-              System Monitoring
+              {t("sys.title")}
             </h1>
             <Badge tone={autoRefresh ? "emerald" : "neutral"}>
-              {autoRefresh ? "Live · 5s" : "Paused"}
+              {autoRefresh ? t("sys.live5s") : t("status.paused")}
             </Badge>
           </div>
           <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-            Host server utilization and GPU inference worker telemetry · Updated{" "}
-            {formatLocalDateTime(data.collected_at)}
+            {t("sys.subtitle")} · {t("sys.updated")} {formatLocalDateTime(data.collected_at, locale)}
           </p>
         </div>
 
@@ -213,12 +223,12 @@ export function SystemMonitoringPage() {
             {autoRefresh ? (
               <>
                 <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                Pause
+                {t("sys.pause")}
               </>
             ) : (
               <>
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                Resume
+                {t("sys.resume")}
               </>
             )}
           </Button>
@@ -232,7 +242,7 @@ export function SystemMonitoringPage() {
               className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
               aria-hidden="true"
             />
-            Refresh
+            {t("sys.refresh")}
           </Button>
         </div>
       </div>
@@ -241,7 +251,9 @@ export function SystemMonitoringPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card className="p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[var(--ink-secondary)]">CPU Usage</span>
+            <span className="text-xs font-semibold text-[var(--ink-secondary)]">
+              {t("sys.cpuUsage")}
+            </span>
             <Cpu className="h-4 w-4 text-[var(--sky)]" aria-hidden="true" />
           </div>
           <div className="mt-2 flex items-baseline justify-between">
@@ -250,23 +262,25 @@ export function SystemMonitoringPage() {
             </p>
             <Badge tone={usageTone(host.cpu_usage_pct)}>
               {host.cpu_usage_pct >= 85
-                ? "High"
+                ? t("status.high")
                 : host.cpu_usage_pct >= 70
-                  ? "Elevated"
-                  : "Normal"}
+                  ? t("status.elevated")
+                  : t("status.normal")}
             </Badge>
           </div>
           <div className="mt-3">
             <UsageBar percent={host.cpu_usage_pct} />
           </div>
           <p className="mt-2.5 text-[11px] text-[var(--ink-secondary)]">
-            {host.goroutines} active API goroutines
+            {t("sys.activeProcesses", { count: host.goroutines })}
           </p>
         </Card>
 
         <Card className="p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[var(--ink-secondary)]">Memory (RAM)</span>
+            <span className="text-xs font-semibold text-[var(--ink-secondary)]">
+              {t("sys.memoryUsage")}
+            </span>
             <MemoryStick className="h-4 w-4 text-[var(--emerald)]" aria-hidden="true" />
           </div>
           <div className="mt-2 flex items-baseline justify-between">
@@ -281,14 +295,16 @@ export function SystemMonitoringPage() {
             <UsageBar percent={host.ram_usage_pct} />
           </div>
           <p className="mt-2.5 text-[11px] text-[var(--ink-secondary)]">
-            {Math.round(host.ram_total_mb - host.ram_used_mb).toLocaleString()} MB available
+            {t("sys.availableMemory", {
+              mb: Math.round(host.ram_total_mb - host.ram_used_mb).toLocaleString(),
+            })}
           </p>
         </Card>
 
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--ink-secondary)]">
-              Snapshot Storage
+              {t("sys.diskUsage")}
             </span>
             <HardDrive className="h-4 w-4 text-[var(--amber)]" aria-hidden="true" />
           </div>
@@ -307,29 +323,27 @@ export function SystemMonitoringPage() {
             className="mt-2.5 truncate text-[11px] text-[var(--ink-secondary)]"
             title={host.disk_path}
           >
-            {host.disk_free_gb.toFixed(1)} GB free · {host.disk_path}
+            {t("sys.freeDisk", { gb: host.disk_free_gb.toFixed(1) })} · {host.disk_path}
           </p>
         </Card>
 
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--ink-secondary)]">
-              Server Runtime
+              {t("sys.serverRuntime")}
             </span>
             <Server className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-2xl font-bold text-[var(--ink-primary)]">
-            {formatUptime(data.uptime_seconds)}
+            {formatUptime(data.uptime_seconds, locale)}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Badge tone={onlineWorkers > 0 ? "emerald" : "neutral"}>
-              {onlineWorkers}/{workers.length} Workers Online
+              {t("sys.workersOnline", { online: onlineWorkers, total: workers.length })}
             </Badge>
-            <Badge tone="sky">{totalCameras} Active Cams</Badge>
+            <Badge tone="sky">{t("sys.activeCams", { count: totalCameras })}</Badge>
           </div>
-          <p className="mt-2.5 text-[11px] text-[var(--ink-secondary)]">
-            Backend API continuous uptime
-          </p>
+          <p className="mt-2.5 text-[11px] text-[var(--ink-secondary)]">{t("sys.apiUptime")}</p>
         </Card>
       </div>
 
@@ -337,16 +351,13 @@ export function SystemMonitoringPage() {
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
-            Detector Workers &amp; GPU Telemetry ({workers.length})
+            {t("sys.workersTitle", { count: workers.length })}
           </h2>
         </div>
 
         {workers.length === 0 ? (
           <Card className="p-6">
-            <EmptyState
-              title="No detector worker telemetry yet"
-              description="Start detector-worker with --backend-url to report live GPU utilization, VRAM usage, temperature, and per-worker FPS."
-            />
+            <EmptyState title={t("sys.noWorkersTitle")} description={t("sys.noWorkersDesc")} />
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

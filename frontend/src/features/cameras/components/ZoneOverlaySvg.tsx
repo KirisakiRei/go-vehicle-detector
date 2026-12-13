@@ -35,7 +35,15 @@ export function ZoneOverlaySvg({
     color: string;
   }> = [];
 
-  if (countingZone.branches && countingZone.branches.length > 0) {
+  if (countingZone.lanes && countingZone.lanes.length > 0) {
+    for (const lane of countingZone.lanes) {
+      linesToRender.push({
+        key: `lane-${lane.id}`,
+        segment: lane.exit_line,
+        color: lane.color || (lane.direction === "out" ? "#f59e0b" : "#10b981"),
+      });
+    }
+  } else if (countingZone.branches && countingZone.branches.length > 0) {
     for (const branch of countingZone.branches) {
       linesToRender.push({
         key: branch.id,

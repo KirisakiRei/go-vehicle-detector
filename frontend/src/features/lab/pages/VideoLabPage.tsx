@@ -22,12 +22,15 @@ import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { SnapshotLightbox, type LightboxItem } from "../../../components/ui/SnapshotLightbox";
-import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { EmptyState, LoadingState, useErrorToast } from "../../../components/ui/States";
+import { toast } from "../../../components/ui/Toast";
 import { useAuth } from "../../auth/AuthGate";
 import { PERMISSIONS } from "../../auth/authTypes";
 import { cn } from "../../../lib/cn";
-import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
+import { getFriendlyError } from "../../../lib/errorMessage";
+import { formatGateType, formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
 import { resolveDirectionMode, validateCalibrationGeometry } from "../../../lib/geometry";
+import { useI18n } from "../../../lib/i18n";
 import type { CountingZone, DirectionMode, GateType, NormalizedPoint } from "../../../types/domain";
 import { BranchListEditor } from "../../cameras/components/BranchListEditor";
 import { LineZoneCanvasEditor } from "../../cameras/components/LineZoneCanvasEditor";
@@ -97,6 +100,7 @@ function videoAssetKey(asset: LabVideoAsset): string {
 }
 
 export function VideoLabPage() {
+  const { locale, t } = useI18n();
   const { can } = useAuth();
   const canCreateLab = can(PERMISSIONS.VIDEO_LAB_CREATE);
   const canDeleteLab = can(PERMISSIONS.VIDEO_LAB_DELETE);
@@ -111,7 +115,6 @@ export function VideoLabPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [selectedVideoKey, setSelectedVideoKey] = useState<string>("");
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Video playback & trim state
   const [duration, setDuration] = useState(0);
@@ -130,7 +133,6 @@ export function VideoLabPage() {
   const [generateDebugVideo, setGenerateDebugVideo] = useState(true);
   const [roiPolygon, setRoiPolygon] = useState<NormalizedPoint[]>(DEFAULT_ROI);
   const [countingZone, setCountingZone] = useState<CountingZone>(DEFAULT_ZONE);
-  const [formError, setFormError] = useState<string | null>(null);
 
   // Active run & audit view state
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -184,7 +186,9 @@ export function VideoLabPage() {
   }, [effectiveRunId]);
 
   const branches = countingZone.branches ?? [];
+  const lanes = countingZone.lanes ?? [];
   const isMultiBranch = branches.length > 0;
+  const isMultiLane = lanes.length > 0;
   const directionMode = resolveDirectionMode(countingZone);
 
   function handleVideoLoadedMetadata() {
@@ -245,14 +249,20 @@ export function VideoLabPage() {
     event.target.value = "";
     if (!file) return;
 
-    setUploadError(null);
     setUploadPercent(0);
     try {
       const uploaded = await labApi.uploadVideo(file, (pct) => setUploadPercent(pct));
       await queryClient.invalidateQueries({ queryKey: labKeys.videos() });
       setSelectedVideoKey(videoAssetKey(uploaded));
+      toast.success(
+        locale === "id" ? "Video berhasil diunggah" : "Video uploaded",
+        uploaded.name,
+      );
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Failed to upload video.");
+      toast.error(
+        locale === "id" ? "Gagal mengunggah video" : "Unable to upload video",
+        getFriendlyError(err, locale),
+      );
     } finally {
       setUploadPercent(null);
     }
@@ -260,26 +270,50 @@ export function VideoLabPage() {
 
   function handleDeleteCurrentUpload() {
     if (!selectedVideo || selectedVideo.source !== "uploaded") return;
+    const removedName = selectedVideo.name;
     deleteUploadedVideo.mutate(selectedVideo.name, {
-      onSuccess: () => setSelectedVideoKey(""),
-      onError: (err) => setUploadError(err.message),
+      onSuccess: () => {
+        setSelectedVideoKey("");
+        toast.success(
+          locale === "id" ? "Video dihapus" : "Video deleted",
+          removedName,
+        );
+      },
+      onError: (err) => {
+        toast.error(
+          locale === "id" ? "Gagal menghapus video" : "Unable to delete video",
+          getFriendlyError(err, locale),
+        );
+      },
     });
   }
 
   function handleStartRun() {
-    setFormError(null);
     if (!selectedVideo) {
-      setFormError("Select or upload a video before running analysis.");
+      toast.error(
+        locale === "id" ? "Video belum dipilih" : "No video selected",
+        locale === "id"
+          ? "Pilih atau unggah video sebelum menjalankan analisis."
+          : "Select or upload a video before running analysis.",
+      );
       return;
     }
     const cleanGate = gateName.trim();
     if (cleanGate.length < 2) {
-      setFormError("Gate name must be at least 2 characters.");
+      toast.error(
+        locale === "id" ? "Label pengujian belum lengkap" : "Check test label",
+        locale === "id"
+          ? "Label pengujian minimal 2 karakter."
+          : "Test label must be at least 2 characters.",
+      );
       return;
     }
-    const geomError = validateCalibrationGeometry(roiPolygon, countingZone);
+    const geomError = validateCalibrationGeometry(roiPolygon, countingZone, locale);
     if (geomError) {
-      setFormError(geomError);
+      toast.error(
+        locale === "id" ? "Garis hitung belum valid" : "Invalid counting lines",
+        geomError,
+      );
       return;
     }
 
@@ -309,7 +343,10 @@ export function VideoLabPage() {
           setSelectedRunId(created.run_id);
         },
         onError: (err) => {
-          setFormError(err.message);
+          toast.error(
+            locale === "id" ? "Gagal memulai analisis" : "Unable to start analysis",
+            getFriendlyError(err, locale),
+          );
         },
       },
     );
@@ -340,6 +377,10 @@ export function VideoLabPage() {
       map.set(branch.id, branch.color);
       map.set(branch.label, branch.color);
     }
+    for (const lane of activeRun?.counting_zone.lanes ?? []) {
+      map.set(lane.id, lane.color);
+      map.set(lane.label, lane.color);
+    }
     return map;
   }, [activeRun]);
 
@@ -368,27 +409,28 @@ export function VideoLabPage() {
       .map((evt) => {
         const imageUrl = resolveBackendMediaUrl(evt.snapshot_url);
         if (!imageUrl) return null;
-        const laneText = evt.lane_label || evt.direction.toUpperCase();
+        const laneText =
+          evt.lane_label || (evt.direction === "in" ? t("common.in") : t("common.out"));
         const tsText =
           evt.video_timestamp_seconds != null
             ? `@ ${formatVideoTime(evt.video_timestamp_seconds, true)}`
-            : formatLocalDateTime(evt.crossed_at);
+            : formatLocalDateTime(evt.crossed_at, locale);
         return {
           id: evt.event_id,
           imageUrl,
-          title: `${formatVehicleType(evt.vehicle_type)} · Track #${evt.track_id}`,
+          title: `${formatVehicleType(evt.vehicle_type, locale)} · Track #${evt.track_id}`,
           subtitle: tsText,
           badgeLabel: laneText,
           badgeTone: evt.direction === "in" ? "emerald" : "gold",
           meta: [
-            `Confidence: ${(evt.confidence * 100).toFixed(1)}%`,
-            `Direction: ${evt.direction.toUpperCase()}`,
+            `${t("events.colConfidence")}: ${(evt.confidence * 100).toFixed(1)}%`,
+            `${t("events.colDirection")}: ${evt.direction === "in" ? t("common.in") : t("common.out")}`,
             evt.snapshot_path ? `File: ${evt.snapshot_path}` : "",
           ].filter(Boolean),
         } as LightboxItem;
       })
       .filter((item): item is LightboxItem => item !== null);
-  }, [filteredEvents]);
+  }, [filteredEvents, locale, t]);
 
   function openLightboxForEvent(eventId: string) {
     const idx = lightboxItems.findIndex((item) => item.id === eventId);
@@ -402,6 +444,30 @@ export function VideoLabPage() {
   const rawVideos = videos.filter((v) => v.source === "raw-footage");
   const uploadedVideos = videos.filter((v) => v.source === "uploaded");
 
+  const failedRunKey =
+    activeRun?.status === "failed"
+      ? `${activeRun.run_id}:${activeRun.error_message ?? ""}`
+      : null;
+  const failedRunError = useMemo(
+    () => (failedRunKey ? new Error(activeRun?.error_message || "Analysis stopped") : null),
+    [failedRunKey, activeRun?.error_message],
+  );
+  useErrorToast(
+    failedRunError,
+    locale === "id" ? "Analisis video gagal" : "Video analysis failed",
+    locale === "id"
+      ? "Analisis berhenti karena terjadi gangguan."
+      : "Analysis stopped due to an error.",
+  );
+  useErrorToast(
+    videosQuery.error,
+    locale === "id" ? "Gagal memuat daftar video" : "Unable to load videos",
+  );
+  useErrorToast(
+    runsQuery.error,
+    locale === "id" ? "Gagal memuat riwayat pengujian" : "Unable to load test history",
+  );
+
   const mediaBadgeLabel = selectedVideo
     ? videoDims
       ? `${videoDims.h}p · ${formatVideoTime(duration)}`
@@ -413,22 +479,21 @@ export function VideoLabPage() {
       {/* Page Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">Video Lab</h1>
-          <p className="text-sm text-[var(--ink-secondary)]">
-            Test virtual lines, multi-branch splits, and 1:1 vehicle snapshots on sample footage without affecting production tables.
-          </p>
+          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
+            {t("lab.title")}
+          </h1>
+          <p className="text-sm text-[var(--ink-secondary)]">{t("lab.subtitle")}</p>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] tabular-nums">
             <FlaskConical className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-            Isolated Sandbox · {runs.length} {runs.length === 1 ? "run" : "runs"}
+            {locale === "id"
+              ? `Sandbox Terisolasi · ${runs.length} pengujian`
+              : `Isolated Sandbox · ${runs.length} ${runs.length === 1 ? "run" : "runs"}`}
           </span>
         </div>
       </div>
-
-      {uploadError && <ErrorBanner message={uploadError} />}
-      {formError && <ErrorBanner message={formError} />}
 
       {/* Main Calibration & Trimmer Workspace */}
       <div className="grid gap-6 xl:grid-cols-3">
@@ -445,9 +510,15 @@ export function VideoLabPage() {
                 disabled={videosQuery.isLoading || videos.length === 0}
                 className="min-w-0 flex-1 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] px-3 py-2 text-xs font-semibold text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
               >
-                {videos.length === 0 && <option value="">No videos found — upload an MP4</option>}
+                {videos.length === 0 && <option value="">{t("lab.noVideos")}</option>}
                 {rawVideos.length > 0 && (
-                  <optgroup label="Local Sample Footage (raw-footage/)">
+                  <optgroup
+                    label={
+                      locale === "id"
+                        ? "Rekaman Sampel"
+                        : "Sample Recordings"
+                    }
+                  >
                     {rawVideos.map((v) => (
                       <option key={videoAssetKey(v)} value={videoAssetKey(v)}>
                         {v.name} ({formatFileSize(v.size_bytes)})
@@ -456,7 +527,7 @@ export function VideoLabPage() {
                   </optgroup>
                 )}
                 {uploadedVideos.length > 0 && (
-                  <optgroup label="Uploaded Videos">
+                  <optgroup label={t("lab.savedVideos")}>
                     {uploadedVideos.map((v) => (
                       <option key={videoAssetKey(v)} value={videoAssetKey(v)}>
                         {v.name} ({formatFileSize(v.size_bytes)})
@@ -488,7 +559,11 @@ export function VideoLabPage() {
                 )}
               >
                 <Upload className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                <span>{uploadPercent !== null ? `Uploading ${uploadPercent}%` : "Upload MP4"}</span>
+                <span>
+                  {uploadPercent !== null
+                    ? t("lab.uploading", { pct: uploadPercent })
+                    : t("lab.uploadVideo")}
+                </span>
                 <input
                   type="file"
                   accept=".mp4,.mov,.mkv,.avi,video/mp4"
@@ -535,9 +610,13 @@ export function VideoLabPage() {
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-center text-slate-300">
                   <Film className="h-8 w-8 text-[var(--gold)] opacity-80" aria-hidden="true" />
-                  <p className="text-sm font-semibold text-white">No video selected</p>
+                  <p className="text-sm font-semibold text-white">
+                    {locale === "id" ? "Belum ada video dipilih" : "No video selected"}
+                  </p>
                   <p className="text-xs text-slate-400">
-                    Choose a local sample clip or upload an MP4 to calibrate lines.
+                    {locale === "id"
+                      ? "Pilih klip sampel lokal atau unggah MP4 untuk mengatur garis hitung."
+                      : "Choose a local sample clip or upload an MP4 to calibrate lines."}
                   </p>
                 </div>
               )
@@ -561,11 +640,11 @@ export function VideoLabPage() {
         {/* Right: Detection & Multi-Branch Run Settings */}
         <Card className="flex flex-col justify-between space-y-4 p-5">
           <div className="space-y-4">
-            <h2 className="text-sm font-bold text-[var(--ink-primary)]">Run Configuration</h2>
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">{t("lab.runConfig")}</h2>
 
             <div>
               <label htmlFor="lab-gate-name" className="ll-label">
-                Gate Label (Snapshot Folder)
+                {t("lab.gateLabel")}
               </label>
               <input
                 id="lab-gate-name"
@@ -580,7 +659,7 @@ export function VideoLabPage() {
 
             <div>
               <label htmlFor="lab-gate-type" className="ll-label">
-                Gate Type
+                {t("cam.gateType")}
               </label>
               <select
                 id="lab-gate-type"
@@ -588,18 +667,18 @@ export function VideoLabPage() {
                 onChange={(e) => setGateType(e.target.value as GateType)}
                 className="ll-input mt-1.5"
               >
-                <option value="motorcycle">Motorcycle Gate</option>
-                <option value="four_wheeler">4-Wheeler Gate</option>
-                <option value="mixed">Mixed Gate</option>
+                <option value="motorcycle">{t("common.motorcycleGate")}</option>
+                <option value="four_wheeler">{t("common.fourWheelerGate")}</option>
+                <option value="mixed">{t("common.mixedGate")}</option>
               </select>
             </div>
 
             <BranchListEditor countingZone={countingZone} onChangeZone={setCountingZone} />
 
-            {!isMultiBranch && (
+            {!isMultiBranch && !isMultiLane && (
               <div>
                 <label htmlFor="lab-direction-mode" className="ll-label">
-                  Lane Direction
+                  {t("cam.trafficDirection")}
                 </label>
                 <select
                   id="lab-direction-mode"
@@ -612,9 +691,9 @@ export function VideoLabPage() {
                   }
                   className="ll-input mt-1.5"
                 >
-                  <option value="in">Entry Only</option>
-                  <option value="out">Exit Only</option>
-                  <option value="both">Two-Way</option>
+                  <option value="in">{t("common.entryOnly")}</option>
+                  <option value="out">{t("common.exitOnly")}</option>
+                  <option value="both">{t("common.both")}</option>
                 </select>
               </div>
             )}
@@ -622,7 +701,7 @@ export function VideoLabPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="lab-fps" className="ll-label">
-                  Target FPS
+                  {t("cal.targetFps")}
                 </label>
                 <input
                   id="lab-fps"
@@ -637,7 +716,7 @@ export function VideoLabPage() {
               </div>
               <div>
                 <label htmlFor="lab-min-frames" className="ll-label">
-                  Min Track Frames
+                  {t("cal.minFrames")}
                 </label>
                 <input
                   id="lab-min-frames"
@@ -655,7 +734,7 @@ export function VideoLabPage() {
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="lab-conf" className="ll-label">
-                  Confidence Threshold
+                  {t("cal.sensitivity")}
                 </label>
                 <span className="font-mono text-xs font-bold text-[var(--ink-primary)] tabular-nums">
                   {confidenceThreshold.toFixed(2)}
@@ -682,10 +761,10 @@ export function VideoLabPage() {
               />
               <span className="min-w-0">
                 <span className="block text-xs font-semibold text-[var(--ink-primary)]">
-                  Generate annotated debug video
+                  {t("lab.renderDebug")}
                 </span>
                 <span className="block text-[11px] text-[var(--ink-muted)]">
-                  Saves H.264 MP4 overlay with boxes &amp; live counters
+                  {t("lab.renderDebugDesc")}
                 </span>
               </span>
             </label>
@@ -706,10 +785,10 @@ export function VideoLabPage() {
                 )}
                 <span>
                   {startRun.isPending
-                    ? "Starting Analysis..."
+                    ? t("lab.starting")
                     : duration > 0 && (trimStart > 0.1 || trimEnd < duration - 0.1)
-                      ? `Run Analysis (${formatVideoTime(trimEnd - trimStart)} clip)`
-                      : "Run Analysis"}
+                      ? t("lab.runAnalysisClip", { duration: formatVideoTime(trimEnd - trimStart) })
+                      : t("lab.runAnalysis")}
                 </span>
               </Button>
             </div>
@@ -718,7 +797,7 @@ export function VideoLabPage() {
       </div>
 
       {/* Run History Strip + Active Run Results */}
-      {runsQuery.isLoading && <LoadingState label="Loading lab run history..." />}
+      {runsQuery.isLoading && <LoadingState label={t("lab.loadingHistory")} />}
 
       {!runsQuery.isLoading && runs.length > 0 && (
         <div className="space-y-4">
@@ -726,10 +805,12 @@ export function VideoLabPage() {
           <Card className="p-4">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <h2 className="text-xs font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                Run History ({runs.length})
+                {t("lab.runHistory", { count: runs.length })}
               </h2>
               <span className="text-[11px] text-[var(--ink-muted)]">
-                Select any run to audit snapshots or reload its calibration
+                {locale === "id"
+                  ? "Pilih pengujian untuk memeriksa snapshot atau memuat ulang kalibrasinya"
+                  : "Select any run to audit snapshots or reload its calibration"}
               </span>
             </div>
             <div className="flex gap-2.5 overflow-x-auto pb-1">
@@ -758,7 +839,7 @@ export function VideoLabPage() {
                       {run.video_name}
                     </span>
                     <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)] tabular-nums">
-                      <span>{formatLocalDateTime(run.created_at)}</span>
+                      <span>{formatLocalDateTime(run.created_at, locale)}</span>
                       <span className="font-mono font-bold text-[var(--ink-primary)]">
                         {formatNumber(total)} evt
                       </span>
@@ -789,12 +870,15 @@ export function VideoLabPage() {
                       <span className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-sand)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-primary)] tabular-nums">
                         <Clock className="h-3 w-3 text-[var(--gold)]" aria-hidden="true" />
                         {formatVideoTime(activeRun.start_seconds ?? 0)} –{" "}
-                        {activeRun.end_seconds != null ? formatVideoTime(activeRun.end_seconds) : "End"}
+                        {activeRun.end_seconds != null
+                          ? formatVideoTime(activeRun.end_seconds)
+                          : t("lab.end")}
                       </span>
                     )}
                   </div>
-                  <p className="font-mono text-[11px] text-[var(--ink-muted)]">
-                    Run ID: {activeRun.run_id} · {activeRun.gate_type} · {activeRun.target_fps} FPS · conf ≥{" "}
+                  <p className="text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    {formatGateType(activeRun.gate_type, locale)} · {activeRun.target_fps} FPS ·{" "}
+                    {locale === "id" ? "Sensitivitas" : "Sensitivity"} ≥{" "}
                     {activeRun.confidence_threshold.toFixed(2)}
                   </p>
                 </div>
@@ -806,7 +890,7 @@ export function VideoLabPage() {
                     onClick={() => handleLoadRunConfig(activeRun)}
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Load Config
+                    {locale === "id" ? "Muat Pengaturan" : "Load Config"}
                   </Button>
                   {isRunningActive ? (
                     canCreateLab ? (
@@ -817,7 +901,7 @@ export function VideoLabPage() {
                         onClick={() => cancelRun.mutate(activeRun.run_id)}
                       >
                         <Square className="h-3.5 w-3.5 text-[var(--crimson)]" aria-hidden="true" />
-                        Cancel
+                        {t("common.cancel")}
                       </Button>
                     ) : null
                   ) : canDeleteLab ? (
@@ -832,18 +916,11 @@ export function VideoLabPage() {
                       }}
                     >
                       <Trash2 className="h-3.5 w-3.5 text-[var(--crimson)]" aria-hidden="true" />
-                      Delete Run
+                      {locale === "id" ? "Hapus Pengujian" : "Delete Run"}
                     </Button>
                   ) : null}
                 </div>
               </div>
-
-              {/* Error Message */}
-              {activeRun.status === "failed" && (
-                <ErrorBanner
-                  message={activeRun.error_message || "Analysis worker exited with an error."}
-                />
-              )}
 
               {/* Live Progress Panel */}
               {isRunningActive && (
@@ -852,8 +929,12 @@ export function VideoLabPage() {
                     <span className="inline-flex items-center gap-2 font-semibold text-[var(--ink-primary)]">
                       <Loader2 className="h-4 w-4 animate-spin text-[var(--gold)]" aria-hidden="true" />
                       {activeRun.status === "queued"
-                        ? "Queued for GPU worker..."
-                        : `Analyzing frames (${formatNumber(activeRun.progress.frames_processed)} / ${formatNumber(activeRun.progress.total_frames)})`}
+                        ? locale === "id"
+                          ? "Menunggu antrean analisis..."
+                          : "Queued for analysis..."
+                        : locale === "id"
+                          ? `Menganalisis frame (${formatNumber(activeRun.progress.frames_processed)} / ${formatNumber(activeRun.progress.total_frames)})`
+                          : `Analyzing frames (${formatNumber(activeRun.progress.frames_processed)} / ${formatNumber(activeRun.progress.total_frames)})`}
                     </span>
                     <span className="font-mono font-bold text-[var(--ink-primary)] tabular-nums">
                       {activeRun.progress.percent.toFixed(1)}%
@@ -887,7 +968,7 @@ export function VideoLabPage() {
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] px-4 py-3">
                     <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                      Total Crossings
+                      {locale === "id" ? "Total Kendaraan" : "Total Crossings"}
                     </span>
                     <p className="mt-1 font-mono text-2xl font-bold text-[var(--ink-primary)] tabular-nums">
                       {formatNumber(activeRun.summary.total_events)}
@@ -896,9 +977,9 @@ export function VideoLabPage() {
 
                   {Object.keys(activeRun.summary.counts_by_lane ?? {}).length > 0 ? (
                     Object.entries(activeRun.summary.counts_by_lane).map(([laneCode, count]) => {
-                      const branchMeta = activeRun.counting_zone.branches?.find(
-                        (b) => b.id === laneCode,
-                      );
+                      const branchMeta =
+                        activeRun.counting_zone.lanes?.find((l) => l.id === laneCode) ??
+                        activeRun.counting_zone.branches?.find((b) => b.id === laneCode);
                       return (
                         <div
                           key={laneCode}
@@ -923,7 +1004,7 @@ export function VideoLabPage() {
                       <div className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] px-4 py-3">
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--emerald)]">
                           <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                          Count IN
+                          {t("dash.vehiclesIn")}
                         </span>
                         <p className="mt-1 font-mono text-2xl font-bold text-[var(--ink-primary)] tabular-nums">
                           {formatNumber(activeRun.summary.count_in)}
@@ -932,7 +1013,7 @@ export function VideoLabPage() {
                       <div className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] px-4 py-3">
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--gold)]">
                           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          Count OUT
+                          {t("dash.vehiclesOut")}
                         </span>
                         <p className="mt-1 font-mono text-2xl font-bold text-[var(--ink-primary)] tabular-nums">
                           {formatNumber(activeRun.summary.count_out)}
@@ -944,7 +1025,7 @@ export function VideoLabPage() {
                   <div className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] px-4 py-3">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]">
                       <CheckCircle2 className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
-                      Frames Processed
+                      {locale === "id" ? "Frame Diproses" : "Frames Processed"}
                     </span>
                     <p className="mt-1 font-mono text-2xl font-bold text-[var(--ink-primary)] tabular-nums">
                       {formatNumber(activeRun.summary.frames_processed)}
@@ -969,7 +1050,9 @@ export function VideoLabPage() {
                         )}
                       >
                         <ImageIcon className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                        Events &amp; Snapshots ({runEvents.length})
+                        {locale === "id"
+                          ? `Hasil & Snapshot (${runEvents.length})`
+                          : `Events & Snapshots (${runEvents.length})`}
                       </button>
 
                       {debugVideoUrl && (
@@ -984,7 +1067,7 @@ export function VideoLabPage() {
                           )}
                         >
                           <Film className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                          Annotated Video
+                          {locale === "id" ? "Video Hasil" : "Result Video"}
                         </button>
                       )}
                     </div>
@@ -1004,7 +1087,7 @@ export function VideoLabPage() {
                                   : "bg-[var(--surface-input)] text-[var(--ink-secondary)] hover:bg-[var(--surface-sand)]",
                               )}
                             >
-                              All ({runEvents.length})
+                              {t("common.all")} ({runEvents.length})
                             </button>
                             {availableLaneFilters.map((item) => (
                               <button
@@ -1059,7 +1142,7 @@ export function VideoLabPage() {
                             )}
                           >
                             <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            Table
+                            {locale === "id" ? "Tabel" : "Table"}
                           </button>
                         </div>
                       </div>
@@ -1070,8 +1153,16 @@ export function VideoLabPage() {
                   {auditTab === "events" &&
                     (filteredEvents.length === 0 ? (
                       <EmptyState
-                        title="No crossing events detected"
-                        description="Adjust the virtual lines, lower the confidence threshold, or expand the trim range and run again."
+                        title={
+                          locale === "id"
+                            ? "Tidak ada kendaraan terdeteksi"
+                            : "No crossing events detected"
+                        }
+                        description={
+                          locale === "id"
+                            ? "Geser posisi garis hitung, turunkan sensitivitas deteksi, atau perluas rentang klip lalu jalankan ulang."
+                            : "Move the counting lines, lower the detection sensitivity, or extend the clip range, then run again."
+                        }
                       />
                     ) : eventsView === "grid" ? (
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -1094,13 +1185,13 @@ export function VideoLabPage() {
                                 {thumbUrl ? (
                                   <img
                                     src={thumbUrl}
-                                    alt={`${formatVehicleType(evt.vehicle_type)} track ${evt.track_id}`}
+                                    alt={`${formatVehicleType(evt.vehicle_type, locale)} track ${evt.track_id}`}
                                     loading="lazy"
                                     className="h-full w-full object-cover transition-transform duration-200 ease-[var(--ease-out-expo)] group-hover:scale-105"
                                   />
                                 ) : (
                                   <div className="flex h-full w-full items-center justify-center text-xs text-slate-400">
-                                    No crop
+                                    {locale === "id" ? "Tanpa foto" : "No photo"}
                                   </div>
                                 )}
                                 <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-[#152850]/85 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
@@ -1121,9 +1212,9 @@ export function VideoLabPage() {
                               </button>
                               <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
                                 <span className="truncate font-semibold text-[var(--ink-primary)]">
-                                  #{evt.track_id} · {formatVehicleType(evt.vehicle_type)}
+                                  #{evt.track_id} · {formatVehicleType(evt.vehicle_type, locale)}
                                 </span>
-                                <span className="font-mono font-semibold text-[var(--ink-secondary)] tabular-nums">
+                                <span className="shrink-0 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
                                   {(evt.confidence * 100).toFixed(0)}%
                                 </span>
                               </div>
@@ -1131,20 +1222,24 @@ export function VideoLabPage() {
                           );
                         })}
                       </div>
-                    ) : (
-                      <div className="overflow-x-auto rounded-xl border border-[var(--border-card)]">
-                        <table className="min-w-full divide-y divide-[var(--border-card)] text-left text-xs">
-                          <thead className="bg-[var(--surface-input)] text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                            <tr>
-                              <th className="px-4 py-3">Snapshot</th>
-                              <th className="px-4 py-3">Video Time</th>
-                              <th className="px-4 py-3">Lane / Branch</th>
-                              <th className="px-4 py-3">Vehicle</th>
-                              <th className="px-4 py-3">Direction</th>
-                              <th className="px-4 py-3">Track</th>
-                              <th className="px-4 py-3 text-right">Confidence</th>
-                            </tr>
-                          </thead>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-[var(--border-card)]">
+                    <table className="min-w-full divide-y divide-[var(--border-card)] text-left text-xs">
+                      <thead className="bg-[var(--surface-input)] text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
+                        <tr>
+                          <th className="px-4 py-3">{t("events.colSnapshot")}</th>
+                          <th className="px-4 py-3">
+                            {locale === "id" ? "Waktu Video" : "Video Time"}
+                          </th>
+                          <th className="px-4 py-3">
+                            {locale === "id" ? "Jalur / Cabang" : "Lane / Branch"}
+                          </th>
+                          <th className="px-4 py-3">{t("events.colVehicle")}</th>
+                          <th className="px-4 py-3">{t("events.colDirection")}</th>
+                          <th className="px-4 py-3">{t("events.colTrack")}</th>
+                          <th className="px-4 py-3 text-right">{t("events.colConfidence")}</th>
+                        </tr>
+                      </thead>
                           <tbody className="divide-y divide-[var(--border-subtle)] bg-[var(--surface-card)]">
                             {filteredEvents.map((evt) => {
                               const thumbUrl = resolveBackendMediaUrl(evt.snapshot_url);
@@ -1178,7 +1273,7 @@ export function VideoLabPage() {
                                   <td className="px-4 py-2 font-mono font-semibold text-[var(--ink-primary)] tabular-nums">
                                     {evt.video_timestamp_seconds != null
                                       ? formatVideoTime(evt.video_timestamp_seconds, true)
-                                      : formatLocalDateTime(evt.crossed_at)}
+                                      : formatLocalDateTime(evt.crossed_at, locale)}
                                   </td>
                                   <td className="px-4 py-2">
                                     {evt.lane_label ? (
@@ -1193,15 +1288,17 @@ export function VideoLabPage() {
                                         {evt.lane_label}
                                       </span>
                                     ) : (
-                                      <span className="text-[var(--ink-muted)]">Standard</span>
+                                      <span className="text-[var(--ink-muted)]">
+                                        {locale === "id" ? "Standar" : "Standard"}
+                                      </span>
                                     )}
                                   </td>
                                   <td className="px-4 py-2 font-semibold text-[var(--ink-primary)]">
-                                    {formatVehicleType(evt.vehicle_type)}
+                                    {formatVehicleType(evt.vehicle_type, locale)}
                                   </td>
                                   <td className="px-4 py-2">
                                     <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
-                                      {evt.direction.toUpperCase()}
+                                      {evt.direction === "in" ? t("common.in") : t("common.out")}
                                     </Badge>
                                   </td>
                                   <td className="px-4 py-2 font-mono text-[var(--ink-secondary)] tabular-nums">
@@ -1231,14 +1328,18 @@ export function VideoLabPage() {
                         />
                       </div>
                       <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-secondary)]">
-                        <span>Annotated overlay with bounding boxes, track IDs, and branch counters.</span>
+                        <span>
+                          {locale === "id"
+                            ? "Video overlay lengkap dengan kotak deteksi, ID track, dan angka hitung per jalur."
+                            : "Annotated overlay with bounding boxes, track IDs, and branch counters."}
+                        </span>
                         <a
                           href={debugVideoUrl}
                           download={`${activeRun.gate_name}-${activeRun.run_id.slice(0, 8)}.mp4`}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3 py-1.5 font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand)]"
                         >
                           <Download className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                          Download MP4
+                          {locale === "id" ? "Unduh MP4" : "Download MP4"}
                         </a>
                       </div>
                     </div>

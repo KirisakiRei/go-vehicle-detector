@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "../../../lib/cn";
+import { useI18n } from "../../../lib/i18n";
 
 const MIN_TRIM_GAP_SEC = 1;
 
@@ -62,6 +63,7 @@ export function VideoTrimmer({
   onSeek,
   onChangeRange,
 }: VideoTrimmerProps) {
+  const { t, locale } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragTarget, setDragTarget] = useState<DragTarget | null>(null);
 
@@ -205,7 +207,15 @@ export function VideoTrimmer({
             type="button"
             onClick={onTogglePlay}
             disabled={safeDuration <= 0}
-            aria-label={isPlaying ? "Pause video" : "Play video"}
+            aria-label={
+              isPlaying
+                ? locale === "id"
+                  ? "Jeda video"
+                  : "Pause video"
+                : locale === "id"
+                  ? "Putar video"
+                  : "Play video"
+            }
             className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--navy)] px-3 text-xs font-semibold text-white transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--navy-hover)] active:scale-[0.97] disabled:opacity-45"
           >
             {isPlaying ? (
@@ -213,15 +223,15 @@ export function VideoTrimmer({
             ) : (
               <Play className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
             )}
-            <span>{isPlaying ? "Pause" : "Play"}</span>
+            <span>{isPlaying ? t("lab.pause") : t("lab.play")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => nudgePlayhead(-1)}
             disabled={safeDuration <= 0}
-            title="Step back 1 second"
-            aria-label="Step back 1 second"
+            title={locale === "id" ? "Mundur 1 detik" : "Step back 1 second"}
+            aria-label={locale === "id" ? "Mundur 1 detik" : "Step back 1 second"}
             className="inline-flex h-8 items-center gap-0.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand)] disabled:opacity-45"
           >
             <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -231,8 +241,8 @@ export function VideoTrimmer({
             type="button"
             onClick={() => nudgePlayhead(1)}
             disabled={safeDuration <= 0}
-            title="Step forward 1 second"
-            aria-label="Step forward 1 second"
+            title={locale === "id" ? "Maju 1 detik" : "Step forward 1 second"}
+            aria-label={locale === "id" ? "Maju 1 detik" : "Step forward 1 second"}
             className="inline-flex h-8 items-center gap-0.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand)] disabled:opacity-45"
           >
             1s
@@ -256,19 +266,27 @@ export function VideoTrimmer({
             type="button"
             onClick={setInToPlayhead}
             disabled={safeDuration <= 0}
-            title="Set clip start to current playhead"
+            title={
+              locale === "id"
+                ? "Tetapkan awal klip pada posisi saat ini"
+                : "Set clip start to current playhead"
+            }
             className="rounded-lg border border-[var(--border-card)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)] disabled:opacity-45"
           >
-            Set In
+            {locale === "id" ? t("lab.setStart") : "Set In"}
           </button>
           <button
             type="button"
             onClick={setOutToPlayhead}
             disabled={safeDuration <= 0}
-            title="Set clip end to current playhead"
+            title={
+              locale === "id"
+                ? "Tetapkan akhir klip pada posisi saat ini"
+                : "Set clip end to current playhead"
+            }
             className="rounded-lg border border-[var(--border-card)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)] disabled:opacity-45"
           >
-            Set Out
+            {locale === "id" ? t("lab.setEnd") : "Set Out"}
           </button>
           {isTrimmed && (
             <button
@@ -277,7 +295,7 @@ export function VideoTrimmer({
               className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
             >
               <RotateCcw className="h-3 w-3" aria-hidden="true" />
-              Full
+              {t("lab.fullClip")}
             </button>
           )}
         </div>
@@ -292,7 +310,7 @@ export function VideoTrimmer({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           className="relative h-11 w-full cursor-pointer rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] touch-none"
-          aria-label="Video trim timeline"
+          aria-label={locale === "id" ? "Linimasa pemotongan video" : "Video trim timeline"}
         >
           {/* Inner clipped layer for ticks and shaded regions */}
           <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[11px]">
@@ -342,14 +360,18 @@ export function VideoTrimmer({
               left: `${startPct}%`,
               width: `${Math.max(0, endPct - startPct)}%`,
             }}
-            title="Drag to move selected trim window"
+            title={
+              locale === "id"
+                ? "Seret untuk memindahkan rentang potongan"
+                : "Drag to move selected trim window"
+            }
           />
 
           {/* Left Trim Start Handle */}
           <button
             type="button"
             role="slider"
-            aria-label="Trim start time"
+            aria-label={locale === "id" ? "Waktu awal potongan" : "Trim start time"}
             aria-valuemin={0}
             aria-valuemax={Math.round(clampedEnd)}
             aria-valuenow={Math.round(clampedStart)}
@@ -369,7 +391,7 @@ export function VideoTrimmer({
           <button
             type="button"
             role="slider"
-            aria-label="Trim end time"
+            aria-label={locale === "id" ? "Waktu akhir potongan" : "Trim end time"}
             aria-valuemin={Math.round(clampedStart)}
             aria-valuemax={Math.round(safeDuration)}
             aria-valuenow={Math.round(clampedEnd)}

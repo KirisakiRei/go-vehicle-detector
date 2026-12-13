@@ -21,6 +21,15 @@ type CountingBranchDTO struct {
 	Line  []NormalizedPointDTO `json:"line" binding:"required,len=2"`
 }
 
+type CountingLaneDTO struct {
+	ID        string               `json:"id" binding:"required,min=1,max=64"`
+	Label     string               `json:"label" binding:"required,min=1,max=120"`
+	Direction string               `json:"direction" binding:"required,oneof=in out"`
+	Color     string               `json:"color,omitempty" binding:"omitempty,max=32"`
+	EntryLine []NormalizedPointDTO `json:"entry_line" binding:"required,len=2"`
+	ExitLine  []NormalizedPointDTO `json:"exit_line" binding:"required,len=2"`
+}
+
 type CountingZoneDTO struct {
 	EntryLine        []NormalizedPointDTO `json:"entry_line" binding:"required,len=2"`
 	ExitLine         []NormalizedPointDTO `json:"exit_line" binding:"required,len=2"`
@@ -28,6 +37,7 @@ type CountingZoneDTO struct {
 	DirectionMode    string               `json:"direction_mode,omitempty" binding:"omitempty,oneof=in out both"`
 	ShowLinesOverlay *bool                `json:"show_lines_overlay,omitempty"`
 	Branches         []CountingBranchDTO  `json:"branches,omitempty"`
+	Lanes            []CountingLaneDTO    `json:"lanes,omitempty"`
 }
 
 type CreateCameraRequest struct {
@@ -155,6 +165,31 @@ func ValidateCountingZone(zone CountingZoneDTO) error {
 			return err
 		}
 	}
+	if len(zone.Lanes) > 6 {
+		return fmt.Errorf("maximum 6 counting lanes allowed")
+	}
+	seenLanes := make(map[string]struct{}, len(zone.Lanes))
+	for i, lane := range zone.Lanes {
+		if lane.ID == "" {
+			return fmt.Errorf("lanes[%d].id is required", i)
+		}
+		if lane.Label == "" {
+			return fmt.Errorf("lanes[%d].label is required", i)
+		}
+		if _, dup := seenLanes[lane.ID]; dup {
+			return fmt.Errorf("duplicate lane id: %s", lane.ID)
+		}
+		seenLanes[lane.ID] = struct{}{}
+		if lane.Direction != "in" && lane.Direction != "out" {
+			return fmt.Errorf("lanes[%d].direction must be in or out", i)
+		}
+		if err := validateVirtualLine(fmt.Sprintf("lanes[%d].entry_line", i), lane.EntryLine); err != nil {
+			return err
+		}
+		if err := validateVirtualLine(fmt.Sprintf("lanes[%d].exit_line", i), lane.ExitLine); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -238,14 +273,49 @@ func ToModelCountingZone(zone CountingZoneDTO) model.CountingZone {
 			}
 		}
 	}
-	return model.CountingZone{
+	var lanes []model.CountingLane
+	if len(zone.Lanes) > 0 {
+		lanes = make([]model.CountingLane, len(zone.Lanes))
+		for i, l := range zone.Lanes {
+			lEntry := make([]model.NormalizedPoint, len(l.EntryLine))
+			for j, pt := range l.EntryLine {
+				lEntry[j] = model.NormalizedPoint{X: pt.X, Y: pt.Y}
+			}
+			lExit := make([]model.NormalizedPoint, len(l.ExitLine))
+			for j, pt := range l.ExitLine {
+				lExit[j] = model.NormalizedPoint{X: pt.X, Y: pt.Y}
+			}
+			color := l.Color
+			if color == "" {
+				if l.Direction == "out" {
+					color = "#f59e0b"
+				} else {
+					color = "#10b981"
+				}
+			}
+			lanes[i] = model.CountingLane{
+				ID:        l.ID,
+				Label:     l.Label,
+				Direction: l.Direction,
+				Color:     color,
+				EntryLine: lEntry,
+				ExitLine:  lExit,
+			}
+		}
+	}
+	out := model.CountingZone{
 		EntryLine:        entry,
 		ExitLine:         exit,
 		InDirection:      zone.InDirection,
 		DirectionMode:    mode,
 		ShowLinesOverlay: &showOverlay,
 		Branches:         branches,
+		Lanes:            lanes,
 	}
+	if len(lanes) > 0 {
+		out.DirectionMode = out.EffectiveDirectionMode()
+	}
+	return out
 }
 func FromModelCountingZone(zone model.CountingZone) CountingZoneDTO {
 	entry := make([]NormalizedPointDTO, len(zone.EntryLine))
@@ -273,6 +343,28 @@ func FromModelCountingZone(zone model.CountingZone) CountingZoneDTO {
 			}
 		}
 	}
+	var lanes []CountingLaneDTO
+	if len(zone.Lanes) > 0 {
+		lanes = make([]CountingLaneDTO, len(zone.Lanes))
+		for i, l := range zone.Lanes {
+			lEntry := make([]NormalizedPointDTO, len(l.EntryLine))
+			for j, pt := range l.EntryLine {
+				lEntry[j] = NormalizedPointDTO{X: pt.X, Y: pt.Y}
+			}
+			lExit := make([]NormalizedPointDTO, len(l.ExitLine))
+			for j, pt := range l.ExitLine {
+				lExit[j] = NormalizedPointDTO{X: pt.X, Y: pt.Y}
+			}
+			lanes[i] = CountingLaneDTO{
+				ID:        l.ID,
+				Label:     l.Label,
+				Direction: l.Direction,
+				Color:     l.Color,
+				EntryLine: lEntry,
+				ExitLine:  lExit,
+			}
+		}
+	}
 	return CountingZoneDTO{
 		EntryLine:        entry,
 		ExitLine:         exit,
@@ -280,5 +372,6 @@ func FromModelCountingZone(zone model.CountingZone) CountingZoneDTO {
 		DirectionMode:    zone.EffectiveDirectionMode(),
 		ShowLinesOverlay: &showOverlay,
 		Branches:         branches,
+		Lanes:            lanes,
 	}
 }

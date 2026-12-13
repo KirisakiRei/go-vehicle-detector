@@ -1,4 +1,12 @@
-import { apiClient, ApiError, getApiBaseUrl } from "../../../api/client";
+import {
+  AUTH_UNAUTHORIZED_EVENT,
+  apiClient,
+  ApiError,
+  appendAuthTokenToUrl,
+  clearAuthToken,
+  getApiBaseUrl,
+  getAuthToken,
+} from "../../../api/client";
 import type { ApiErrorResponse, ApiSuccessResponse } from "../../../api/types";
 import type { CountingZone, Direction, GateType, NormalizedPoint, VehicleType } from "../../../types/domain";
 
@@ -95,11 +103,14 @@ export function resolveBackendMediaUrl(relativePath?: string | null): string | n
   if (!relativePath) {
     return null;
   }
+  const base = getApiBaseUrl();
   if (/^https?:\/\//i.test(relativePath)) {
-    return relativePath;
+    return base && relativePath.startsWith(base)
+      ? appendAuthTokenToUrl(relativePath)
+      : relativePath;
   }
   const clean = relativePath.startsWith("/") ? relativePath : `/${relativePath}`;
-  return `${getApiBaseUrl()}${clean}`;
+  return appendAuthTokenToUrl(`${base}${clean}`);
 }
 
 export const labApi = {
@@ -112,6 +123,11 @@ export const labApi = {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", `${getApiBaseUrl()}/api/v1/lab/videos/upload`);
 
+      const token = getAuthToken();
+      if (token) {
+        xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      }
+
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && onProgress) {
           onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
@@ -119,7 +135,7 @@ export const labApi = {
       };
 
       xhr.onerror = () => {
-        reject(new ApiError(0, "NETWORK_ERROR", "Unable to upload video to backend server"));
+        reject(new ApiError(0, "NETWORK_ERROR", "Unable to upload video. Check your connection and try again."));
       };
 
       xhr.onload = () => {
@@ -130,6 +146,10 @@ export const labApi = {
             | ApiErrorResponse;
         } catch {
           parsed = null;
+        }
+        if (xhr.status === 401 && token && typeof window !== "undefined") {
+          clearAuthToken();
+          window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT));
         }
         if (xhr.status >= 200 && xhr.status < 300 && parsed && parsed.success) {
           resolve(parsed.data);

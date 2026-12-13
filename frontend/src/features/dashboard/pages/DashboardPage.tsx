@@ -2,9 +2,10 @@ import { Bike, Car, ChevronLeft, ChevronRight, SlidersHorizontal } from "lucide-
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Card } from "../../../components/ui/Card";
-import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { EmptyState, LoadingState, UnavailableState, useErrorToast } from "../../../components/ui/States";
 import { cn } from "../../../lib/cn";
 import { formatNumber } from "../../../lib/format";
+import { useI18n, type MessageKey } from "../../../lib/i18n";
 import type { CameraStatus, GateType } from "../../../types/domain";
 import { useCameras } from "../../cameras/hooks/useCameras";
 import { useSites } from "../../sites/hooks/useSites";
@@ -16,25 +17,28 @@ type GateFilterValue = "" | GateType;
 
 const GATES_PER_PAGE = 6;
 
-const GATE_FILTERS: Array<{ value: GateFilterValue; label: string }> = [
-  { value: "", label: "All" },
-  { value: "four_wheeler", label: "4-Wheeler" },
-  { value: "motorcycle", label: "Motorcycle" },
-  { value: "mixed", label: "Mixed" },
+const GATE_FILTERS: Array<{ value: GateFilterValue; labelKey: MessageKey }> = [
+  { value: "", labelKey: "common.all" },
+  { value: "four_wheeler", labelKey: "common.fourWheeler" },
+  { value: "motorcycle", labelKey: "common.motorcycle" },
+  { value: "mixed", labelKey: "common.mixed" },
 ];
 
-function shortGateType(gateType: GateType): string {
+function shortGateType(gateType: GateType, t: (key: MessageKey) => string): string {
   switch (gateType) {
     case "four_wheeler":
-      return "4-Wheeler";
+      return t("common.fourWheeler");
     case "motorcycle":
-      return "Motorcycle";
+      return t("common.motorcycle");
     case "mixed":
-      return "Mixed";
+      return t("common.mixed");
   }
 }
 
-function gateStatusVisual(status: CameraStatus): {
+function gateStatusVisual(
+  status: CameraStatus,
+  t: (key: MessageKey) => string,
+): {
   dotClass: string;
   labelClass: string;
   label: string | null;
@@ -43,23 +47,28 @@ function gateStatusVisual(status: CameraStatus): {
     case "online":
       return { dotClass: "bg-[var(--emerald)]", labelClass: "text-[var(--emerald)]", label: null };
     case "degraded":
-      return { dotClass: "bg-[var(--amber)]", labelClass: "text-[var(--amber)]", label: "Low FPS" };
+      return {
+        dotClass: "bg-[var(--amber)]",
+        labelClass: "text-[var(--amber)]",
+        label: t("status.degraded"),
+      };
     case "reconnecting":
       return {
         dotClass: "bg-[var(--reconnecting)]",
         labelClass: "text-[var(--reconnecting)]",
-        label: "Reconnecting",
+        label: t("status.reconnecting"),
       };
     case "offline":
       return {
         dotClass: "bg-[var(--crimson)]",
         labelClass: "text-[var(--crimson)]",
-        label: "Offline",
+        label: t("status.offline"),
       };
   }
 }
 
 export function DashboardPage() {
+  const { locale, t } = useI18n();
   const [siteId, setSiteId] = useState("");
   const [gateFilter, setGateFilter] = useState<GateFilterValue>("");
   const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null);
@@ -134,16 +143,18 @@ export function DashboardPage() {
     updatePill();
     window.addEventListener("resize", updatePill);
     return () => window.removeEventListener("resize", updatePill);
-  }, [gateFilter, summaryQuery.isLoading]);
+  }, [gateFilter, locale, summaryQuery.isLoading]);
+
+  useErrorToast(summaryQuery.error, t("dash.unavailable"));
 
   if (summaryQuery.isLoading) {
-    return <LoadingState label="Loading traffic overview..." />;
+    return <LoadingState label={t("dash.loading")} />;
   }
 
   if (summaryQuery.error) {
     return (
-      <ErrorBanner
-        message={summaryQuery.error.message}
+      <UnavailableState
+        title={t("dash.unavailable")}
         onRetry={() => void summaryQuery.refetch()}
       />
     );
@@ -151,7 +162,7 @@ export function DashboardPage() {
 
   const summary = summaryQuery.data;
   if (!summary) {
-    return <EmptyState title="Traffic overview unavailable" />;
+    return <EmptyState title={t("dash.unavailable")} />;
   }
 
   const r4 = summary.by_vehicle_type.four_wheeler ?? { in: 0, out: 0 };
@@ -165,24 +176,28 @@ export function DashboardPage() {
       ? {
           dotClass: "bg-[var(--ink-muted)]",
           textClass: "text-[var(--ink-secondary)]",
-          label: "No cameras",
+          label: t("dash.noCameras"),
         }
       : online > 0
         ? {
             dotClass: "bg-[var(--emerald)]",
             textClass: "text-[var(--emerald)]",
-            label: `Live · ${online} of ${total} cameras online`,
+            label: t("dash.liveOnline", { online, total }),
           }
         : reconnecting > 0 || degraded > 0
           ? {
               dotClass: "bg-[var(--amber)]",
               textClass: "text-[var(--amber)]",
-              label: `${online} of ${total} online · ${reconnecting + degraded} reconnecting`,
+              label: t("dash.reconnectingStatus", {
+                online,
+                total,
+                count: reconnecting + degraded,
+              }),
             }
           : {
               dotClass: "bg-[var(--crimson)]",
               textClass: "text-[var(--crimson)]",
-              label: `${online} of ${total} cameras online`,
+              label: t("dash.offlineStatus", { online, total }),
             };
 
   return (
@@ -193,11 +208,11 @@ export function DashboardPage() {
         <Card className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-              Filter
+              {t("common.filter")}
             </span>
 
             <select
-              aria-label="Filter by location"
+              aria-label={locale === "id" ? "Filter berdasarkan lokasi" : "Filter by location"}
               value={siteId}
               onChange={(e) => {
                 setSiteId(e.target.value);
@@ -205,7 +220,7 @@ export function DashboardPage() {
               }}
               className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand-hover)] focus:border-[var(--gold)] focus:outline-none"
             >
-              <option value="">All Locations</option>
+              <option value="">{t("shell.allLocations")}</option>
               {(sitesQuery.data?.items ?? []).map((site) => (
                 <option key={site.id} value={site.code}>
                   {site.name}
@@ -216,7 +231,11 @@ export function DashboardPage() {
             <div
               ref={filterGroupRef}
               role="group"
-              aria-label="Filter gates by vehicle type"
+              aria-label={
+                locale === "id"
+                  ? "Filter gerbang berdasarkan jenis kendaraan"
+                  : "Filter gates by vehicle type"
+              }
               className="relative inline-flex items-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] p-0.5"
             >
               {indicator.ready && (
@@ -253,7 +272,7 @@ export function DashboardPage() {
                         : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
                     )}
                   >
-                    {opt.label}
+                    {t(opt.labelKey)}
                   </button>
                 );
               })}
@@ -278,20 +297,20 @@ export function DashboardPage() {
         <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
           <Card className="px-4 py-3.5">
             <p className="text-[11px] font-bold tracking-wider text-[var(--ink-secondary)] uppercase">
-              Vehicles In
+              {t("dash.vehiclesIn")}
             </p>
             <p className="mt-1.5 text-[28px] leading-tight font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
               {formatNumber(summary.total_in)}
             </p>
             <div className="mt-2 flex items-center gap-3.5 text-xs font-semibold text-[var(--ink-secondary)] tabular-nums">
-              <span className="inline-flex items-center gap-1.5" title="4-Wheeler">
+              <span className="inline-flex items-center gap-1.5" title={t("common.fourWheeler")}>
                 <Car className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                <span className="sr-only">4-Wheeler</span>
+                <span className="sr-only">{t("common.fourWheeler")}</span>
                 <span>{formatNumber(r4.in)}</span>
               </span>
-              <span className="inline-flex items-center gap-1.5" title="Motorcycle">
+              <span className="inline-flex items-center gap-1.5" title={t("common.motorcycle")}>
                 <Bike className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                <span className="sr-only">Motorcycle</span>
+                <span className="sr-only">{t("common.motorcycle")}</span>
                 <span>{formatNumber(moto.in)}</span>
               </span>
             </div>
@@ -299,20 +318,20 @@ export function DashboardPage() {
 
           <Card className="px-4 py-3.5">
             <p className="text-[11px] font-bold tracking-wider text-[var(--ink-secondary)] uppercase">
-              Vehicles Out
+              {t("dash.vehiclesOut")}
             </p>
             <p className="mt-1.5 text-[28px] leading-tight font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
               {formatNumber(summary.total_out)}
             </p>
             <div className="mt-2 flex items-center gap-3.5 text-xs font-semibold text-[var(--ink-secondary)] tabular-nums">
-              <span className="inline-flex items-center gap-1.5" title="4-Wheeler">
+              <span className="inline-flex items-center gap-1.5" title={t("common.fourWheeler")}>
                 <Car className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                <span className="sr-only">4-Wheeler</span>
+                <span className="sr-only">{t("common.fourWheeler")}</span>
                 <span>{formatNumber(r4.out)}</span>
               </span>
-              <span className="inline-flex items-center gap-1.5" title="Motorcycle">
+              <span className="inline-flex items-center gap-1.5" title={t("common.motorcycle")}>
                 <Bike className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                <span className="sr-only">Motorcycle</span>
+                <span className="sr-only">{t("common.motorcycle")}</span>
                 <span>{formatNumber(moto.out)}</span>
               </span>
             </div>
@@ -320,20 +339,20 @@ export function DashboardPage() {
 
           <div className="rounded-2xl border border-[var(--navy)] bg-[var(--navy)] px-4 py-3.5 text-white shadow-[var(--shadow-card)]">
             <p className="text-[11px] font-bold tracking-wider text-[var(--gold)] uppercase">
-              Net Inside
+              {t("dash.netInside")}
             </p>
             <p className="mt-1.5 text-[28px] leading-tight font-bold tracking-tight text-white tabular-nums">
               {formatNumber(summary.net_inside)}
             </p>
             <div className="mt-2 flex items-center gap-3.5 text-xs font-semibold text-white/80 tabular-nums">
-              <span className="inline-flex items-center gap-1.5" title="4-Wheeler">
+              <span className="inline-flex items-center gap-1.5" title={t("common.fourWheeler")}>
                 <Car className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                <span className="sr-only">4-Wheeler</span>
+                <span className="sr-only">{t("common.fourWheeler")}</span>
                 <span>{formatNumber(r4Net)}</span>
               </span>
-              <span className="inline-flex items-center gap-1.5" title="Motorcycle">
+              <span className="inline-flex items-center gap-1.5" title={t("common.motorcycle")}>
                 <Bike className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                <span className="sr-only">Motorcycle</span>
+                <span className="sr-only">{t("common.motorcycle")}</span>
                 <span>{formatNumber(motoNet)}</span>
               </span>
             </div>
@@ -348,10 +367,10 @@ export function DashboardPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <h2 className="text-base font-bold tracking-tight text-[var(--ink-primary)]">
-                Gate Breakdown
+                {t("dash.gateBreakdown")}
               </h2>
               <span className="text-xs font-semibold text-[var(--ink-muted)] tabular-nums">
-                {filteredCameras.length}
+                {t("dash.gatesCount", { count: filteredCameras.length })}
               </span>
             </div>
 
@@ -360,7 +379,7 @@ export function DashboardPage() {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    aria-label="Previous gates"
+                    aria-label={locale === "id" ? "Gerbang sebelumnya" : "Previous gates"}
                     disabled={safeGatePage === 0}
                     onClick={() => setGatePage((p) => Math.max(0, p - 1))}
                     className="flex h-6 w-6 items-center justify-center rounded-lg border border-[var(--border-card)] bg-[var(--surface-sand)] text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.95] disabled:pointer-events-none disabled:opacity-40"
@@ -372,7 +391,7 @@ export function DashboardPage() {
                   </span>
                   <button
                     type="button"
-                    aria-label="Next gates"
+                    aria-label={locale === "id" ? "Gerbang berikutnya" : "Next gates"}
                     disabled={safeGatePage >= totalGatePages - 1}
                     onClick={() => setGatePage((p) => Math.min(totalGatePages - 1, p + 1))}
                     className="flex h-6 w-6 items-center justify-center rounded-lg border border-[var(--border-card)] bg-[var(--surface-sand)] text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.95] disabled:pointer-events-none disabled:opacity-40"
@@ -386,7 +405,7 @@ export function DashboardPage() {
                 to="/cameras"
                 className="text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
               >
-                Manage cameras
+                {t("loc.manageCameras")}
               </Link>
             </div>
           </div>
@@ -394,8 +413,8 @@ export function DashboardPage() {
           {filteredCameras.length === 0 ? (
             <div key={`empty-${siteId}-${gateFilter}`} className="animate-filter-row mt-3">
               <EmptyState
-                title="No gates match this filter"
-                description="Change the site or gate type filter to view cameras."
+                title={t("dash.noGates")}
+                description={t("dash.noGatesDesc")}
                 action={
                   (siteId || gateFilter) && (
                     <button
@@ -407,7 +426,7 @@ export function DashboardPage() {
                       }}
                       className="rounded-xl bg-[var(--gold)] px-4 py-2 text-xs font-bold text-[var(--navy)] transition-colors hover:bg-[var(--gold-hover)]"
                     >
-                      Reset Filters
+                      {t("events.resetFilters")}
                     </button>
                   )
                 }
@@ -420,7 +439,7 @@ export function DashboardPage() {
             >
               {visibleGates.map((cam, index) => {
                 const isSpotlighted = cam.camera_id === activeCameraId;
-                const statusVis = gateStatusVisual(cam.status);
+                const statusVis = gateStatusVisual(cam.status, t);
                 const mode = cam.direction_mode ?? "both";
 
                 return (
@@ -439,7 +458,9 @@ export function DashboardPage() {
                       type="button"
                       onClick={() => setSelectedCameraId(cam.camera_id)}
                       aria-pressed={isSpotlighted}
-                      aria-label={`Monitor ${cam.camera_name}`}
+                      aria-label={
+                        locale === "id" ? `Pantau ${cam.camera_name}` : `Monitor ${cam.camera_name}`
+                      }
                       className="absolute inset-0 z-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--gold)]"
                     />
 
@@ -461,7 +482,7 @@ export function DashboardPage() {
 
                     {/* Middle: Gate type + non-online status callout */}
                     <div className="pointer-events-none relative z-10 mt-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
-                      <span>{shortGateType(cam.gate_type)}</span>
+                      <span>{shortGateType(cam.gate_type, t)}</span>
                       {statusVis.label && (
                         <>
                           <span aria-hidden="true" className="text-[var(--ink-muted)]">
@@ -480,7 +501,7 @@ export function DashboardPage() {
                         {mode !== "out" && (
                           <span className="inline-flex items-baseline gap-1">
                             <span className="text-[10px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                              In
+                              {t("common.in")}
                             </span>
                             <span className="font-bold text-[var(--ink-primary)]">
                               {formatNumber(cam.count_in)}
@@ -490,7 +511,7 @@ export function DashboardPage() {
                         {mode !== "in" && (
                           <span className="inline-flex items-baseline gap-1">
                             <span className="text-[10px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                              Out
+                              {t("common.out")}
                             </span>
                             <span className="font-bold text-[var(--gold)]">
                               {formatNumber(cam.count_out)}
@@ -501,8 +522,12 @@ export function DashboardPage() {
 
                       <Link
                         to={`/cameras/${encodeURIComponent(cam.camera_id)}/calibrate`}
-                        aria-label={`Calibrate ${cam.camera_name}`}
-                        title="Calibrate"
+                        aria-label={
+                          locale === "id"
+                            ? `Kalibrasi ${cam.camera_name}`
+                            : `Calibrate ${cam.camera_name}`
+                        }
+                        title={t("cam.calibrate")}
                         className="flex h-6 w-6 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] active:scale-[0.95]"
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />

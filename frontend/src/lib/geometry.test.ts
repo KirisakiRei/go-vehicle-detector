@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { CountingLane, CountingZone } from "../types/domain";
 import {
   clampUnit,
   normalizedToPixel,
   pixelToNormalized,
+  resolveDirectionMode,
   validateCalibrationGeometry,
 } from "./geometry";
 
@@ -75,6 +77,60 @@ describe("geometry helpers", () => {
       ],
       in_direction: "entry_to_exit",
     });
-    expect(degenerateLine).toMatch(/coincide/i);
+    expect(degenerateLine).toMatch(/two separate points/i);
+  });
+
+  it("validates independent multi-lane pairs and derives direction_mode", () => {
+    const laneIn: CountingLane = {
+      id: "gate_in",
+      label: "Gate IN",
+      direction: "in",
+      color: "#10b981",
+      entry_line: [
+        { x: 0.1, y: 0.4 },
+        { x: 0.45, y: 0.4 },
+      ],
+      exit_line: [
+        { x: 0.1, y: 0.7 },
+        { x: 0.45, y: 0.7 },
+      ],
+    };
+    const laneOut: CountingLane = {
+      id: "gate_out",
+      label: "Gate OUT",
+      direction: "out",
+      color: "#f59e0b",
+      entry_line: [
+        { x: 0.55, y: 0.7 },
+        { x: 0.9, y: 0.7 },
+      ],
+      exit_line: [
+        { x: 0.55, y: 0.4 },
+        { x: 0.9, y: 0.4 },
+      ],
+    };
+    const zone: CountingZone = {
+      entry_line: [
+        { x: 0.1, y: 0.4 },
+        { x: 0.9, y: 0.4 },
+      ],
+      exit_line: [
+        { x: 0.1, y: 0.7 },
+        { x: 0.9, y: 0.7 },
+      ],
+      in_direction: "entry_to_exit",
+      lanes: [laneIn, laneOut],
+    };
+
+    expect(validateCalibrationGeometry([], zone)).toBeNull();
+    expect(resolveDirectionMode(zone)).toBe("both");
+    expect(resolveDirectionMode({ ...zone, lanes: [laneIn] })).toBe("in");
+    expect(resolveDirectionMode({ ...zone, lanes: [laneOut] })).toBe("out");
+
+    const dup = validateCalibrationGeometry([], {
+      ...zone,
+      lanes: [laneIn, { ...laneOut, id: "GATE_IN" }],
+    });
+    expect(dup).toMatch(/different name/i);
   });
 });

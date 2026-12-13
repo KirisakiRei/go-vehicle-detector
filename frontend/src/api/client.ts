@@ -131,7 +131,7 @@ async function requestEnvelope<T>(
     if (err instanceof DOMException && err.name === "AbortError") {
       throw err;
     }
-    throw new ApiError(0, "NETWORK_ERROR", "Unable to reach backend server", err);
+    throw new ApiError(0, "NETWORK_ERROR", "Unable to connect right now", err);
   }
 
   let parsed: ApiSuccessResponse<T> | ApiErrorResponse | null = null;

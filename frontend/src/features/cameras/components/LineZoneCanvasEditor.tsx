@@ -3,6 +3,7 @@ import { useRef, useState, type ChangeEvent, type PointerEvent, type ReactNode }
 import { Button } from "../../../components/ui/Button";
 import { cn } from "../../../lib/cn";
 import { pixelToNormalized, resolveDirectionMode } from "../../../lib/geometry";
+import { useI18n } from "../../../lib/i18n";
 import type { CountingZone, NormalizedPoint } from "../../../types/domain";
 import { LiveStreamPlayer, type StreamState } from "./LiveStreamPlayer";
 
@@ -10,6 +11,8 @@ type DragHandle =
   | { kind: "entry"; index: 0 | 1 }
   | { kind: "exit"; index: 0 | 1 }
   | { kind: "branch"; branchIndex: number; index: 0 | 1 }
+  | { kind: "lane_entry"; laneIndex: number; index: 0 | 1 }
+  | { kind: "lane_exit"; laneIndex: number; index: 0 | 1 }
   | { kind: "roi"; index: number };
 
 interface LineZoneCanvasEditorProps {
@@ -51,6 +54,12 @@ function isSameHandle(a: DragHandle | null, b: DragHandle): boolean {
   }
   if (a.kind === "branch" && b.kind === "branch") {
     return a.branchIndex === b.branchIndex && a.index === b.index;
+  }
+  if (
+    (a.kind === "lane_entry" && b.kind === "lane_entry") ||
+    (a.kind === "lane_exit" && b.kind === "lane_exit")
+  ) {
+    return a.laneIndex === b.laneIndex && a.index === b.index;
   }
   return a.index === b.index;
 }
@@ -104,13 +113,16 @@ export function LineZoneCanvasEditor({
   onChangeRoi,
   onChangeZone,
 }: LineZoneCanvasEditorProps) {
+  const { t } = useI18n();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [activeHandle, setActiveHandle] = useState<DragHandle | null>(null);
   const [hoveredHandle, setHoveredHandle] = useState<DragHandle | null>(null);
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
   const [streamState, setStreamState] = useState<StreamState>("idle");
 
-  const branches = countingZone.branches ?? [];
+  const lanes = countingZone.lanes ?? [];
+  const isMultiLane = lanes.length > 0;
+  const branches = isMultiLane ? [] : (countingZone.branches ?? []);
   const isMultiBranch = branches.length > 0;
 
   function handleUploadReference(event: ChangeEvent<HTMLInputElement>) {
@@ -198,6 +210,20 @@ export function LineZoneCanvasEditor({
       return;
     }
 
+    if (activeHandle.kind === "lane_entry" || activeHandle.kind === "lane_exit") {
+      const field = activeHandle.kind === "lane_entry" ? "entry_line" : "exit_line";
+      const nextLanes = lanes.map((lane, idx) => {
+        if (idx !== activeHandle.laneIndex) {
+          return lane;
+        }
+        const nextLine: [NormalizedPoint, NormalizedPoint] = [lane[field][0], lane[field][1]];
+        nextLine[activeHandle.index] = nextPoint;
+        return { ...lane, [field]: nextLine };
+      });
+      onChangeZone({ ...countingZone, lanes: nextLanes });
+      return;
+    }
+
     const nextRoi = roiPolygon.map((pt, idx) => (idx === activeHandle.index ? nextPoint : pt));
     onChangeRoi(nextRoi);
   }
@@ -249,7 +275,11 @@ export function LineZoneCanvasEditor({
         ? countingZone.exit_line[activeHandle.index]
         : activeHandle.kind === "branch"
           ? (branches[activeHandle.branchIndex]?.line[activeHandle.index] ?? null)
-          : (roiPolygon[activeHandle.index] ?? null)
+          : activeHandle.kind === "lane_entry"
+            ? (lanes[activeHandle.laneIndex]?.entry_line[activeHandle.index] ?? null)
+            : activeHandle.kind === "lane_exit"
+              ? (lanes[activeHandle.laneIndex]?.exit_line[activeHandle.index] ?? null)
+              : (roiPolygon[activeHandle.index] ?? null)
     : null;
   const activeSvgPoint = activeNormalizedPoint ? toSvg(activeNormalizedPoint) : null;
 
@@ -292,36 +322,57 @@ export function LineZoneCanvasEditor({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-secondary)]">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
-            <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
-            {isMultiBranch ? "IN 1 (Shared)" : "Line 1"}
-          </span>
-          {isMultiBranch ? (
-            branches.map((branch, idx) => (
+          {isMultiLane ? (
+            lanes.map((lane, idx) => (
               <span
-                key={`${branch.id}-${idx}`}
+                key={`legend-lane-${lane.id}-${idx}`}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]"
               >
                 <span
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: branch.color || "#10b981" }}
+                  style={{ backgroundColor: lane.color || "#10b981" }}
                   aria-hidden="true"
                 />
-                {branch.label || `Lane ${idx + 1}`}
+                <span>{lane.label || `Lane ${idx + 1}`}</span>
+                <span className="text-[10px] font-bold uppercase opacity-75">
+                  {lane.direction}
+                </span>
               </span>
             ))
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-              Line 2
-            </span>
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
+                <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+                {isMultiBranch ? t("cal.entryLine") : t("cal.line1")}
+              </span>
+              {isMultiBranch ? (
+                branches.map((branch, idx) => (
+                  <span
+                    key={`${branch.id}-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]"
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: branch.color || "#10b981" }}
+                      aria-hidden="true"
+                    />
+                    {branch.label || `Lane ${idx + 1}`}
+                  </span>
+                ))
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                  {t("cal.line2")}
+                </span>
+              )}
+            </>
           )}
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-card)] bg-[var(--surface-input)] px-2.5 py-1 font-medium text-[var(--ink-primary)]">
             <span className="h-2 w-2 rounded-full bg-sky-400" aria-hidden="true" />
-            Detection Area
+            {t("cal.detectionArea")}
             {roiPolygon.length >= 3 && (
               <span className="text-[11px] font-normal text-[var(--ink-muted)]">
-                ({roiPolygon.length} pts · click + to add, dbl-click to remove)
+                ({t("cal.points", { count: roiPolygon.length })})
               </span>
             )}
           </span>
@@ -332,12 +383,12 @@ export function LineZoneCanvasEditor({
             (referenceImageUrl ? (
               <Button variant="secondary" size="sm" onClick={handleClearSnapshot}>
                 <Radio className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
-                Use Live Feed
+                {t("cal.useLiveFeed")}
               </Button>
             ) : (
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color,border-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand)] active:scale-[0.97]">
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                Load Snapshot
+                {t("cal.uploadPhoto")}
                 <input
                   type="file"
                   accept="image/*"
@@ -347,10 +398,10 @@ export function LineZoneCanvasEditor({
               </label>
             ))}
 
-          {!isMultiBranch && (
+          {!isMultiBranch && !isMultiLane && (
             <Button variant="secondary" size="sm" onClick={toggleDirection}>
               <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-              {directionMode === "both" ? "Flip IN / OUT" : "Flip Direction"}
+              {t("cal.reverseDirection")}
             </Button>
           )}
 
@@ -360,7 +411,7 @@ export function LineZoneCanvasEditor({
             onClick={() => onChangeRoi(roiPolygon.length > 0 ? [] : DEFAULT_ROI)}
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            {roiPolygon.length > 0 ? "Clear Area" : "Restore Area"}
+            {roiPolygon.length > 0 ? t("cal.hideArea") : t("cal.showArea")}
           </Button>
         </div>
       </div>
@@ -484,6 +535,27 @@ export function LineZoneCanvasEditor({
                 />
               </marker>
             ))}
+            {lanes.map((lane, idx) => (
+              <marker
+                key={`marker-lane-${lane.id}-${idx}`}
+                id={`cal-lane-arrow-${idx}`}
+                viewBox="0 0 22 22"
+                markerWidth="20"
+                markerHeight="20"
+                refX="17"
+                refY="11"
+                orient="auto"
+                markerUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M 3 3.5 L 19 11 L 3 18.5 L 7.2 11 z"
+                  fill={lane.color || "#10b981"}
+                  stroke="rgba(11, 19, 36, 0.72)"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+              </marker>
+            ))}
             <filter id="cal-soft-shadow" x="-30%" y="-30%" width="160%" height="160%">
               <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#0b1324" floodOpacity="0.55" />
             </filter>
@@ -502,7 +574,7 @@ export function LineZoneCanvasEditor({
           )}
 
           {/* Soft translucent corridor connecting Line 1 and Line 2 (2-line mode only) */}
-          {!isMultiBranch && (
+          {!isMultiBranch && !isMultiLane && (
             <polygon
               points={corridorPoints}
               fill={
@@ -513,28 +585,32 @@ export function LineZoneCanvasEditor({
             />
           )}
 
-          {/* Line 1 / Shared IN 1 with dark casing */}
-          <line
-            x1={se0.x}
-            y1={se0.y}
-            x2={se1.x}
-            y2={se1.y}
-            stroke="rgba(11, 19, 36, 0.62)"
-            strokeWidth="8"
-            strokeLinecap="round"
-          />
-          <line
-            x1={se0.x}
-            y1={se0.y}
-            x2={se1.x}
-            y2={se1.y}
-            stroke="#f59e0b"
-            strokeWidth="4"
-            strokeLinecap="round"
-          />
+          {/* Line 1 / Shared IN 1 with dark casing (2-line & Split 1->N modes) */}
+          {!isMultiLane && (
+            <>
+              <line
+                x1={se0.x}
+                y1={se0.y}
+                x2={se1.x}
+                y2={se1.y}
+                stroke="rgba(11, 19, 36, 0.62)"
+                strokeWidth="8"
+                strokeLinecap="round"
+              />
+              <line
+                x1={se0.x}
+                y1={se0.y}
+                x2={se1.x}
+                y2={se1.y}
+                stroke="#f59e0b"
+                strokeWidth="4"
+                strokeLinecap="round"
+              />
+            </>
+          )}
 
           {/* Standard 2-line Mode: Line 2 + IN/OUT arrows */}
-          {!isMultiBranch && (
+          {!isMultiBranch && !isMultiLane && (
             <>
               <line
                 x1={sx0.x}
@@ -745,38 +821,188 @@ export function LineZoneCanvasEditor({
               );
             })}
 
+          {/* Multi-Lane Pairs Mode: independent Line 1 -> Line 2 pairs with corridors & arrows */}
+          {isMultiLane &&
+            lanes.map((lane, laneIndex) => {
+              const le0 = toSvg(lane.entry_line[0]);
+              const le1 = toSvg(lane.entry_line[1]);
+              const lx0 = toSvg(lane.exit_line[0]);
+              const lx1 = toSvg(lane.exit_line[1]);
+              const lEntryMid = { x: (le0.x + le1.x) / 2, y: (le0.y + le1.y) / 2 };
+              const lExitMid = { x: (lx0.x + lx1.x) / 2, y: (lx0.y + lx1.y) / 2 };
+              const arrow = buildArrowGeometry(lEntryMid, lExitMid, 0);
+              const lCorridor = buildCorridorPolygonPoints(le0, le1, lx0, lx1);
+              const entryBadge = pickLineBadgePosition(le0, le1);
+              const exitBadge = pickLineBadgePosition(lx0, lx1);
+              const color = lane.color || (lane.direction === "out" ? "#f59e0b" : "#10b981");
+              const shortName = (lane.label || `Lane ${laneIndex + 1}`).toUpperCase();
+              const entryTag = `${shortName} START`;
+              const exitTag = `${shortName} · ${lane.direction.toUpperCase()}`;
+              const entryBadgeW = Math.max(96, entryTag.length * 10.5 + 36);
+              const exitBadgeW = Math.max(118, exitTag.length * 10.5 + 42);
+
+              return (
+                <g key={`lane-pair-${lane.id}-${laneIndex}`}>
+                  <polygon points={lCorridor} fill={color} fillOpacity={0.07} />
+                  {/* Directional flow arrow */}
+                  <line
+                    x1={arrow.start.x}
+                    y1={arrow.start.y}
+                    x2={arrow.end.x}
+                    y2={arrow.end.y}
+                    stroke="rgba(11, 19, 36, 0.52)"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                    className="pointer-events-none"
+                  />
+                  <line
+                    x1={arrow.start.x}
+                    y1={arrow.start.y}
+                    x2={arrow.end.x}
+                    y2={arrow.end.y}
+                    stroke={color}
+                    strokeWidth="3"
+                    strokeDasharray="10 8"
+                    strokeLinecap="round"
+                    markerEnd={`url(#cal-lane-arrow-${laneIndex})`}
+                    className="pointer-events-none"
+                  />
+                  {/* Lane Line 1 (arming line — dashed) */}
+                  <line
+                    x1={le0.x}
+                    y1={le0.y}
+                    x2={le1.x}
+                    y2={le1.y}
+                    stroke="rgba(11, 19, 36, 0.6)"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={le0.x}
+                    y1={le0.y}
+                    x2={le1.x}
+                    y2={le1.y}
+                    stroke={color}
+                    strokeWidth="3.5"
+                    strokeDasharray="12 7"
+                    strokeLinecap="round"
+                  />
+                  {/* Lane Line 2 (trigger line — solid bold) */}
+                  <line
+                    x1={lx0.x}
+                    y1={lx0.y}
+                    x2={lx1.x}
+                    y2={lx1.y}
+                    stroke="rgba(11, 19, 36, 0.68)"
+                    strokeWidth="8.5"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={lx0.x}
+                    y1={lx0.y}
+                    x2={lx1.x}
+                    y2={lx1.y}
+                    stroke={color}
+                    strokeWidth="4.4"
+                    strokeLinecap="round"
+                  />
+                  {/* Line 1 Pill Badge */}
+                  <g
+                    transform={`translate(${entryBadge.x}, ${entryBadge.y})`}
+                    filter="url(#cal-soft-shadow)"
+                    className="pointer-events-none"
+                  >
+                    <rect
+                      x={-entryBadgeW / 2}
+                      y="-15"
+                      width={entryBadgeW}
+                      height="30"
+                      rx="15"
+                      fill="rgba(15, 29, 58, 0.88)"
+                      stroke={color}
+                      strokeOpacity={0.75}
+                      strokeWidth="1.6"
+                      strokeDasharray="5 3"
+                    />
+                    <text
+                      x="0"
+                      y="5"
+                      textAnchor="middle"
+                      fill="#e2e8f0"
+                      fontSize="13.5"
+                      fontWeight="700"
+                      letterSpacing="0.04em"
+                    >
+                      {entryTag}
+                    </text>
+                  </g>
+                  {/* Line 2 Trigger Pill Badge */}
+                  <g
+                    transform={`translate(${exitBadge.x}, ${exitBadge.y})`}
+                    filter="url(#cal-soft-shadow)"
+                    className="pointer-events-none"
+                  >
+                    <rect
+                      x={-exitBadgeW / 2}
+                      y="-17"
+                      width={exitBadgeW}
+                      height="34"
+                      rx="17"
+                      fill="rgba(15, 29, 58, 0.94)"
+                      stroke={color}
+                      strokeWidth="1.9"
+                    />
+                    <circle cx={-exitBadgeW / 2 + 19} cy="0" r="5" fill={color} />
+                    <text
+                      x="8"
+                      y="5.5"
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize="14.5"
+                      fontWeight="700"
+                      letterSpacing="0.04em"
+                    >
+                      {exitTag}
+                    </text>
+                  </g>
+                </g>
+              );
+            })}
+
           {/* Compact Pill Badge for Line 1 / IN 1 */}
-          <g
-            transform={`translate(${line1Badge.x}, ${line1Badge.y})`}
-            filter="url(#cal-soft-shadow)"
-            className="pointer-events-none"
-          >
-            <rect
-              x="-58"
-              y="-17"
-              width="116"
-              height="34"
-              rx="17"
-              fill="rgba(15, 29, 58, 0.9)"
-              stroke="rgba(245, 158, 11, 0.78)"
-              strokeWidth="1.8"
-            />
-            <circle cx="-36" cy="0" r="5" fill="#f59e0b" />
-            <text
-              x="8"
-              y="5.5"
-              textAnchor="middle"
-              fill="#ffffff"
-              fontSize="16"
-              fontWeight="700"
-              letterSpacing="0.05em"
+          {!isMultiLane && (
+            <g
+              transform={`translate(${line1Badge.x}, ${line1Badge.y})`}
+              filter="url(#cal-soft-shadow)"
+              className="pointer-events-none"
             >
-              {isMultiBranch ? "IN 1" : "LINE 1"}
-            </text>
-          </g>
+              <rect
+                x="-58"
+                y="-17"
+                width="116"
+                height="34"
+                rx="17"
+                fill="rgba(15, 29, 58, 0.9)"
+                stroke="rgba(245, 158, 11, 0.78)"
+                strokeWidth="1.8"
+              />
+              <circle cx="-36" cy="0" r="5" fill="#f59e0b" />
+              <text
+                x="8"
+                y="5.5"
+                textAnchor="middle"
+                fill="#ffffff"
+                fontSize="16"
+                fontWeight="700"
+                letterSpacing="0.05em"
+              >
+                {isMultiBranch ? "ENTRY" : "LINE 1"}
+              </text>
+            </g>
+          )}
 
           {/* Compact Pill Badge for Line 2 (2-line mode only) */}
-          {!isMultiBranch && (
+          {!isMultiBranch && !isMultiLane && (
             <g
               transform={`translate(${line2Badge.x}, ${line2Badge.y})`}
               filter="url(#cal-soft-shadow)"
@@ -890,8 +1116,9 @@ export function LineZoneCanvasEditor({
             );
           })}
 
-          {/* Line 1 Endpoint Handles */}
-          {countingZone.entry_line.map((pt, idx) => {
+          {/* Line 1 Endpoint Handles (2-line & Split 1->N modes) */}
+          {!isMultiLane &&
+            countingZone.entry_line.map((pt, idx) => {
             const p = toSvg(pt);
             const handle: DragHandle = { kind: "entry", index: idx as 0 | 1 };
             const isActive = isSameHandle(activeHandle, handle);
@@ -924,7 +1151,7 @@ export function LineZoneCanvasEditor({
           })}
 
           {/* Line 2 Endpoint Handles (2-line mode) */}
-          {!isMultiBranch &&
+          {!isMultiBranch && !isMultiLane &&
             countingZone.exit_line.map((pt, idx) => {
               const p = toSvg(pt);
               const handle: DragHandle = { kind: "exit", index: idx as 0 | 1 };
@@ -999,6 +1226,90 @@ export function LineZoneCanvasEditor({
               });
             })}
 
+          {/* Multi-Lane Pairs Endpoint Handles */}
+          {isMultiLane &&
+            lanes.map((lane, laneIndex) => {
+              const color = lane.color || (lane.direction === "out" ? "#f59e0b" : "#10b981");
+              return (
+                <g key={`lane-handles-${lane.id}-${laneIndex}`}>
+                  {lane.entry_line.map((pt, idx) => {
+                    const p = toSvg(pt);
+                    const handle: DragHandle = {
+                      kind: "lane_entry",
+                      laneIndex,
+                      index: idx as 0 | 1,
+                    };
+                    const isActive = isSameHandle(activeHandle, handle);
+                    const isHovered = isSameHandle(hoveredHandle, handle);
+                    return (
+                      <g
+                        key={`lane-entry-${laneIndex}-${idx}`}
+                        transform={`translate(${p.x}, ${p.y})`}
+                        className="cursor-grab active:cursor-grabbing"
+                        onPointerEnter={() => setHoveredHandle(handle)}
+                        onPointerLeave={() => setHoveredHandle(null)}
+                        onPointerDown={(e) => handlePointerDown(handle, e)}
+                      >
+                        <circle r="26" fill="transparent" />
+                        <circle
+                          r={isActive ? 20 : isHovered ? 17 : 12}
+                          fill={color}
+                          fillOpacity={0.25}
+                          className="transition-[r,opacity] duration-150 ease-[var(--ease-out-expo)]"
+                          opacity={isActive || isHovered ? 1 : 0}
+                        />
+                        {/* Ringed handle for Line 1 (arming line) */}
+                        <circle
+                          r={isActive ? 10.5 : 9}
+                          fill="#0f1d3a"
+                          stroke={color}
+                          strokeWidth="3.5"
+                          filter="url(#cal-soft-shadow)"
+                        />
+                      </g>
+                    );
+                  })}
+                  {lane.exit_line.map((pt, idx) => {
+                    const p = toSvg(pt);
+                    const handle: DragHandle = {
+                      kind: "lane_exit",
+                      laneIndex,
+                      index: idx as 0 | 1,
+                    };
+                    const isActive = isSameHandle(activeHandle, handle);
+                    const isHovered = isSameHandle(hoveredHandle, handle);
+                    return (
+                      <g
+                        key={`lane-exit-${laneIndex}-${idx}`}
+                        transform={`translate(${p.x}, ${p.y})`}
+                        className="cursor-grab active:cursor-grabbing"
+                        onPointerEnter={() => setHoveredHandle(handle)}
+                        onPointerLeave={() => setHoveredHandle(null)}
+                        onPointerDown={(e) => handlePointerDown(handle, e)}
+                      >
+                        <circle r="26" fill="transparent" />
+                        <circle
+                          r={isActive ? 20 : isHovered ? 17 : 12}
+                          fill={color}
+                          fillOpacity={0.28}
+                          className="transition-[r,opacity] duration-150 ease-[var(--ease-out-expo)]"
+                          opacity={isActive || isHovered ? 1 : 0}
+                        />
+                        {/* Solid handle for Line 2 (counting trigger line) */}
+                        <circle
+                          r={isActive ? 11.5 : 10}
+                          fill={color}
+                          stroke="#ffffff"
+                          strokeWidth="3"
+                          filter="url(#cal-soft-shadow)"
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
+
           {/* Precision live coordinate readout while actively dragging a handle */}
           {activeSvgPoint && activeNormalizedPoint && (
             <g
@@ -1035,12 +1346,47 @@ export function LineZoneCanvasEditor({
       </div>
 
       {/* Coordinate Readout */}
-      {isMultiBranch ? (
+      {isMultiLane ? (
+        <div className="grid gap-px overflow-hidden rounded-xl border border-[var(--border-card)] bg-[var(--border-card)] sm:grid-cols-2">
+          {lanes.map((lane, idx) => (
+            <div
+              key={`coord-lane-${lane.id}-${idx}`}
+              className="flex flex-col gap-1 bg-[var(--surface-input)] px-3.5 py-2 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink-primary)]">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: lane.color || "#10b981" }}
+                    aria-hidden="true"
+                  />
+                  {lane.label || `Lane ${idx + 1}`}
+                </span>
+                <span className="font-mono text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                  {lane.direction}
+                </span>
+              </div>
+              <div className="flex items-center justify-between font-mono text-[10.5px] text-[var(--ink-secondary)] tabular-nums">
+                <span>
+                  Start: {lane.entry_line[0].x.toFixed(3)}, {lane.entry_line[0].y.toFixed(3)} to{" "}
+                  {lane.entry_line[1].x.toFixed(3)}, {lane.entry_line[1].y.toFixed(3)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between font-mono text-[10.5px] text-[var(--ink-secondary)] tabular-nums">
+                <span>
+                  Count: {lane.exit_line[0].x.toFixed(3)}, {lane.exit_line[0].y.toFixed(3)} to{" "}
+                  {lane.exit_line[1].x.toFixed(3)}, {lane.exit_line[1].y.toFixed(3)}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : isMultiBranch ? (
         <div className="grid gap-px overflow-hidden rounded-xl border border-[var(--border-card)] bg-[var(--border-card)] sm:grid-cols-2">
           <div className="flex items-center justify-between gap-3 bg-[var(--surface-input)] px-3.5 py-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink-primary)]">
               <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
-              IN 1 (Shared)
+              {t("cal.entryLine")}
             </span>
             <span className="font-mono text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
               {e0.x.toFixed(3)}, {e0.y.toFixed(3)} → {e1.x.toFixed(3)}, {e1.y.toFixed(3)}
@@ -1071,7 +1417,7 @@ export function LineZoneCanvasEditor({
           <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink-primary)]">
               <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
-              Line 1
+              {t("cal.line1")}
             </span>
             <span className="font-mono text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
               {e0.x.toFixed(3)}, {e0.y.toFixed(3)} → {e1.x.toFixed(3)}, {e1.y.toFixed(3)}
@@ -1081,7 +1427,7 @@ export function LineZoneCanvasEditor({
           <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-[var(--ink-primary)]">
               <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-              Line 2
+              {t("cal.line2")}
             </span>
             <span className="font-mono text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
               {x0.x.toFixed(3)}, {x0.y.toFixed(3)} → {x1.x.toFixed(3)}, {x1.y.toFixed(3)}

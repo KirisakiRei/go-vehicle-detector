@@ -5,8 +5,11 @@ import { z } from "zod";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
-import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { EmptyState, LoadingState, UnavailableState, useErrorToast } from "../../../components/ui/States";
+import { toast } from "../../../components/ui/Toast";
+import { getFriendlyError } from "../../../lib/errorMessage";
 import { formatLocalDateTime } from "../../../lib/format";
+import { useI18n } from "../../../lib/i18n";
 import type { Camera as CameraItem, Site } from "../../../types/domain";
 import { useAuth } from "../../auth/AuthGate";
 import { PERMISSIONS } from "../../auth/authTypes";
@@ -42,6 +45,7 @@ function slugifySiteCode(name: string): string {
 type SiteFormModalState = { mode: "create" } | { mode: "edit"; site: Site } | null;
 
 export function SitesPage() {
+  const { locale, t } = useI18n();
   const { can } = useAuth();
   const canCreate = can(PERMISSIONS.SITES_CREATE);
   const canEdit = can(PERMISSIONS.SITES_EDIT);
@@ -57,10 +61,8 @@ export function SitesPage() {
   const [codeTouched, setCodeTouched] = useState(false);
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<Site | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const camerasBySite = useMemo(() => {
     const map = new Map<string, CameraItem[]>();
@@ -80,7 +82,6 @@ export function SitesPage() {
       if (event.key === "Escape") {
         setFormModal(null);
         setDeleteTarget(null);
-        setDeleteError(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -92,7 +93,6 @@ export function SitesPage() {
     setCodeTouched(false);
     setName("");
     setLocation("");
-    setFormError(null);
     setFormModal({ mode: "create" });
   }
 
@@ -101,13 +101,11 @@ export function SitesPage() {
     setCodeTouched(true);
     setName(site.name);
     setLocation(site.location);
-    setFormError(null);
     setFormModal({ mode: "edit", site });
   }
 
   function closeFormModal() {
     setFormModal(null);
-    setFormError(null);
   }
 
   function handleNameChange(nextName: string) {
@@ -120,41 +118,70 @@ export function SitesPage() {
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!formModal) return;
-    setFormError(null);
 
     if (formModal.mode === "create") {
       const parsed = createSiteSchema.safeParse({ code, name, location });
       if (!parsed.success) {
-        setFormError(parsed.error.issues[0]?.message ?? "Invalid site details");
+        toast.error(
+          locale === "id" ? "Data lokasi belum lengkap" : "Check location details",
+          getFriendlyError(parsed.error.issues[0]?.message, locale),
+        );
         return;
       }
-
       createSite.mutate(parsed.data, {
-        onSuccess: () => closeFormModal(),
-        onError: (err) => setFormError(err.message),
+        onSuccess: (created) => {
+          closeFormModal();
+          toast.success(
+            locale === "id" ? "Lokasi ditambahkan" : "Location added",
+            created.name,
+          );
+        },
+        onError: (err) => {
+          toast.error(
+            locale === "id" ? "Gagal menambah lokasi" : "Unable to add location",
+            getFriendlyError(err, locale),
+          );
+        },
       });
       return;
     }
 
     const parsed = updateSiteSchema.safeParse({ name, location });
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? "Invalid site details");
+      toast.error(
+        locale === "id" ? "Data lokasi belum lengkap" : "Check location details",
+        getFriendlyError(parsed.error.issues[0]?.message, locale),
+      );
       return;
     }
-
     updateSite.mutate(
       { id: formModal.site.code, payload: parsed.data },
       {
-        onSuccess: () => closeFormModal(),
-        onError: (err) => setFormError(err.message),
+        onSuccess: (updated) => {
+          closeFormModal();
+          toast.success(
+            locale === "id" ? "Lokasi diperbarui" : "Location updated",
+            updated.name,
+          );
+        },
+        onError: (err) => {
+          toast.error(
+            locale === "id" ? "Gagal memperbarui lokasi" : "Unable to update location",
+            getFriendlyError(err, locale),
+          );
+        },
       },
     );
   }
 
   function openDeleteModal(site: Site) {
-    setDeleteError(null);
     setDeleteTarget(site);
   }
+
+  useErrorToast(
+    error,
+    locale === "id" ? "Gagal memuat daftar lokasi" : "Unable to load locations",
+  );
 
   const assignedCamerasForDelete = deleteTarget
     ? (camerasBySite.get(deleteTarget.code) ?? [])
@@ -165,32 +192,39 @@ export function SitesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">Locations</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
+            {t("loc.title")}
+          </h1>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Mall areas and parking zones used to organize and filter gate cameras.
+            {t("loc.subtitle")}
           </p>
         </div>
 
         {canCreate && (
           <Button variant="primary" size="sm" onClick={openCreateModal}>
             <Plus className="h-4 w-4 text-[var(--gold)]" aria-hidden="true" />
-            Add Location
+            {t("loc.addLocation")}
           </Button>
         )}
       </div>
 
-      {isLoading && <LoadingState label="Loading locations..." />}
-      {error && <ErrorBanner message={error.message} onRetry={() => void refetch()} />}
+      {isLoading && <LoadingState label={t("loc.loading")} />}
+      {error && (
+        <UnavailableState
+          title={locale === "id" ? "Daftar lokasi belum tersedia" : "Locations unavailable"}
+          onRetry={() => void refetch()}
+        />
+      )}
 
       {!isLoading && !error && (!data || data.items.length === 0) && (
         <EmptyState
-          title="No locations yet"
-          description="Add your first mall area or parking zone (e.g. Motorcycle Parking, Ojol Zone, Loading Dock) to group gate cameras."
+          title={t("loc.emptyTitle")}
+          description={t("loc.emptyDesc")}
           action={
             canCreate ? (
               <Button variant="gold" size="sm" onClick={openCreateModal}>
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Add Location
+                {t("loc.addLocation")}
               </Button>
             ) : undefined
           }
@@ -251,7 +285,7 @@ export function SitesPage() {
 
                   <div className="mt-4 flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
-                    <span className="truncate">{site.location || "No area detail specified"}</span>
+                    <span className="truncate">{site.location || t("loc.noAreaDetail")}</span>
                   </div>
                 </div>
 
@@ -259,11 +293,11 @@ export function SitesPage() {
                   <Badge tone={camCount > 0 ? "gold" : "neutral"}>
                     <Camera className="h-3 w-3" aria-hidden="true" />
                     <span>
-                      {camCount} {camCount === 1 ? "camera" : "cameras"}
+                      {camCount} {camCount === 1 ? t("common.camera") : t("common.cameras")}
                     </span>
                   </Badge>
                   <span className="text-[11px] text-[var(--ink-muted)] tabular-nums">
-                    {formatLocalDateTime(site.created_at)}
+                    {formatLocalDateTime(site.created_at, locale)}
                   </span>
                 </div>
               </Card>
@@ -291,18 +325,16 @@ export function SitesPage() {
                   id="site-form-modal-title"
                   className="text-base font-bold tracking-tight text-[var(--ink-primary)]"
                 >
-                  {formModal.mode === "create" ? "Add Location" : "Edit Location"}
+                  {formModal.mode === "create" ? t("loc.addLocation") : t("loc.editLocation")}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  {formModal.mode === "create"
-                    ? "Create a mall area or zone to group and filter gate cameras."
-                    : "Update the location name or area detail."}
+                  {formModal.mode === "create" ? t("loc.createDesc") : t("loc.editDesc")}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={closeFormModal}
-                aria-label="Close modal"
+                aria-label={t("common.close")}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -312,7 +344,7 @@ export function SitesPage() {
             <form onSubmit={handleFormSubmit} className="mt-5 space-y-4">
               <div>
                 <label htmlFor="site-name" className="ll-label">
-                  Location Name
+                  {t("loc.nameLabel")}
                 </label>
                 <input
                   id="site-name"
@@ -326,7 +358,7 @@ export function SitesPage() {
 
               <div>
                 <label htmlFor="site-code" className="ll-label">
-                  Location Code
+                  {t("loc.codeLabel")}
                 </label>
                 {formModal.mode === "edit" ? (
                   <p className="mt-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-2 font-mono text-xs font-semibold text-[var(--ink-secondary)]">
@@ -348,7 +380,7 @@ export function SitesPage() {
 
               <div>
                 <label htmlFor="site-location" className="ll-label">
-                  Area / Floor
+                  {t("loc.areaLabel")}
                 </label>
                 <input
                   id="site-location"
@@ -359,22 +391,16 @@ export function SitesPage() {
                 />
               </div>
 
-              {formError && (
-                <p role="alert" className="text-xs font-semibold text-[var(--crimson)]">
-                  {formError}
-                </p>
-              )}
-
               <div className="flex items-center justify-end gap-2 pt-2">
                 <Button type="button" variant="secondary" size="sm" onClick={closeFormModal}>
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
                 <Button type="submit" variant="primary" size="sm" disabled={isSubmittingForm}>
                   {isSubmittingForm
-                    ? "Saving..."
+                    ? t("common.saving")
                     : formModal.mode === "create"
-                      ? "Create Location"
-                      : "Save Changes"}
+                      ? t("loc.createLocation")
+                      : t("common.saveChanges")}
                 </Button>
               </div>
             </form>
@@ -389,10 +415,7 @@ export function SitesPage() {
           aria-modal="true"
           aria-labelledby="delete-site-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
-          onClick={() => {
-            setDeleteTarget(null);
-            setDeleteError(null);
-          }}
+          onClick={() => setDeleteTarget(null)}
         >
           <div
             className="w-full max-w-md rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] p-6 shadow-2xl"
@@ -409,23 +432,24 @@ export function SitesPage() {
                       id="delete-site-title"
                       className="text-base font-bold text-[var(--ink-primary)]"
                     >
-                      Cannot Delete Location
+                      {t("loc.cannotDelete")}
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
-                      <strong className="text-[var(--ink-primary)]">{deleteTarget.name}</strong>{" "}
-                      still has{" "}
-                      <strong className="text-[var(--ink-primary)]">
-                        {assignedCamerasForDelete.length}{" "}
-                        {assignedCamerasForDelete.length === 1 ? "camera" : "cameras"}
-                      </strong>{" "}
-                      assigned to it. Remove or reassign those cameras before deleting this location.
+                      {t("loc.cannotDeleteDesc", {
+                        name: deleteTarget.name,
+                        count: assignedCamerasForDelete.length,
+                        cameras:
+                          assignedCamerasForDelete.length === 1
+                            ? t("common.camera")
+                            : t("common.cameras"),
+                      })}
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-4 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3">
                   <p className="text-[10px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
-                    Assigned Cameras
+                    {t("loc.assignedCameras")}
                   </p>
                   <ul className="mt-2 space-y-1.5">
                     {assignedCamerasForDelete.slice(0, 4).map((cam) => (
@@ -443,7 +467,7 @@ export function SitesPage() {
                     ))}
                     {assignedCamerasForDelete.length > 4 && (
                       <li className="text-[11px] font-medium text-[var(--ink-secondary)]">
-                        +{assignedCamerasForDelete.length - 4} more cameras
+                        +{assignedCamerasForDelete.length - 4} {t("common.cameras")}
                       </li>
                     )}
                   </ul>
@@ -454,18 +478,15 @@ export function SitesPage() {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => {
-                      setDeleteTarget(null);
-                      setDeleteError(null);
-                    }}
+                    onClick={() => setDeleteTarget(null)}
                   >
-                    Close
+                    {t("common.close")}
                   </Button>
                   <Link
                     to="/cameras"
                     className="inline-flex items-center justify-center rounded-xl bg-[var(--navy)] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--navy-hover)]"
                   >
-                    Manage Cameras
+                    {t("loc.manageCameras")}
                   </Link>
                 </div>
               </>
@@ -480,35 +501,22 @@ export function SitesPage() {
                       id="delete-site-title"
                       className="text-base font-bold text-[var(--ink-primary)]"
                     >
-                      Delete {deleteTarget.name}?
+                      {t("loc.deleteConfirmTitle", { name: deleteTarget.name })}
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
-                      Location{" "}
-                      <span className="font-mono font-semibold text-[var(--ink-primary)]">
-                        {deleteTarget.code}
-                      </span>{" "}
-                      has no assigned cameras and will be permanently removed.
+                      {t("loc.deleteConfirmDesc", { code: deleteTarget.code })}
                     </p>
                   </div>
                 </div>
-
-                {deleteError && (
-                  <p role="alert" className="mt-3 text-xs font-semibold text-[var(--crimson)]">
-                    {deleteError}
-                  </p>
-                )}
 
                 <div className="mt-5 flex items-center justify-end gap-2">
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => {
-                      setDeleteTarget(null);
-                      setDeleteError(null);
-                    }}
+                    onClick={() => setDeleteTarget(null)}
                   >
-                    Cancel
+                    {t("common.cancel")}
                   </Button>
                   <Button
                     type="button"
@@ -516,19 +524,25 @@ export function SitesPage() {
                     size="sm"
                     disabled={deleteSite.isPending}
                     onClick={() => {
-                      setDeleteError(null);
+                      const targetName = deleteTarget.name;
                       deleteSite.mutate(deleteTarget.code, {
                         onSuccess: () => {
                           setDeleteTarget(null);
-                          setDeleteError(null);
+                          toast.success(
+                            locale === "id" ? "Lokasi dihapus" : "Location deleted",
+                            targetName,
+                          );
                         },
                         onError: (err) => {
-                          setDeleteError(err.message);
+                          toast.error(
+                            locale === "id" ? "Gagal menghapus lokasi" : "Unable to delete location",
+                            getFriendlyError(err, locale),
+                          );
                         },
                       });
                     }}
                   >
-                    {deleteSite.isPending ? "Deleting..." : "Delete Location"}
+                    {deleteSite.isPending ? t("common.deleting") : t("loc.deleteLocation")}
                   </Button>
                 </div>
               </>

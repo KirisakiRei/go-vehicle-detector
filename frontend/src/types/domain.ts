@@ -19,6 +19,15 @@ export interface CountingBranch {
   line: [NormalizedPoint, NormalizedPoint];
 }
 
+export interface CountingLane {
+  id: string;
+  label: string;
+  direction: Direction;
+  color: string;
+  entry_line: [NormalizedPoint, NormalizedPoint];
+  exit_line: [NormalizedPoint, NormalizedPoint];
+}
+
 export interface CountingZone {
   entry_line: [NormalizedPoint, NormalizedPoint];
   exit_line: [NormalizedPoint, NormalizedPoint];
@@ -26,6 +35,7 @@ export interface CountingZone {
   direction_mode?: DirectionMode;
   show_lines_overlay?: boolean;
   branches?: CountingBranch[];
+  lanes?: CountingLane[];
 }
 
 export interface Site {

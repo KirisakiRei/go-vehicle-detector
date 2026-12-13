@@ -1,42 +1,58 @@
-import { AlertTriangle, Inbox, Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { Inbox, Loader2, RefreshCw } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { getFriendlyError } from "../../lib/errorMessage";
+import { useI18n } from "../../lib/i18n";
+import { Button } from "./Button";
+import { toast } from "./Toast";
 
-export function LoadingState({ label = "Loading data..." }: { label?: string }) {
+export function useErrorToast(error: unknown, title: string, fallback?: string): void {
+  const { locale } = useI18n();
+  const lastErrorRef = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (!error) {
+      lastErrorRef.current = null;
+      return;
+    }
+    if (lastErrorRef.current === error) {
+      return;
+    }
+    lastErrorRef.current = error;
+    toast.error(title, getFriendlyError(error, locale, fallback));
+  }, [error, title, fallback, locale]);
+}
+
+export function LoadingState({ label }: { label?: string }) {
+  const { t } = useI18n();
   return (
     <div
       role="status"
       className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] px-6 py-14 text-[var(--ink-secondary)] shadow-[var(--shadow-card)]"
     >
       <Loader2 className="h-6 w-6 animate-spin text-[var(--gold)]" aria-hidden="true" />
-      <p className="text-sm font-medium">{label}</p>
+      <p className="text-sm font-medium">{label ?? t("state.loadingDefault")}</p>
     </div>
   );
 }
 
-export function ErrorBanner({
-  message,
+export function UnavailableState({
+  title,
   onRetry,
 }: {
-  message: string;
+  title?: string;
   onRetry?: () => void;
 }) {
+  const { t, locale } = useI18n();
   return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--crimson)]/25 bg-[var(--crimson-soft)] px-4 py-3 text-sm text-[var(--crimson)]"
-    >
-      <div className="flex items-center gap-2.5">
-        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="font-medium">{message}</span>
-      </div>
+    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] px-6 py-12 text-center shadow-[var(--shadow-card)]">
+      <p className="text-sm font-semibold text-[var(--ink-primary)]">
+        {title ?? (locale === "id" ? "Data belum dapat dimuat" : "Data could not be loaded")}
+      </p>
       {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="rounded-lg border border-[var(--crimson)]/30 bg-[var(--surface-card)] px-3 py-1 text-xs font-semibold text-[var(--crimson)] transition-colors hover:bg-[var(--crimson-soft)]"
-        >
-          Retry
-        </button>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          {t("common.retry")}
+        </Button>
       )}
     </div>
   );

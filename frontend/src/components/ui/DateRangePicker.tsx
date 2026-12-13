@@ -1,6 +1,7 @@
 import { Calendar, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { useI18n, type Locale, type MessageKey } from "../../lib/i18n";
 
 interface DateRangePickerProps {
   startDate: string; // YYYY-MM-DD or ""
@@ -9,7 +10,10 @@ interface DateRangePickerProps {
   className?: string;
 }
 
-const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] as const;
+const WEEKDAYS_BY_LOCALE: Record<Locale, readonly string[]> = {
+  en: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+  id: ["Sn", "Sl", "Rb", "Km", "Jm", "Sb", "Mg"],
+};
 
 function toDateKey(date: Date): string {
   const y = date.getFullYear();
@@ -26,24 +30,29 @@ function parseDateKey(key: string): Date | null {
   return new Date(y, m - 1, d);
 }
 
-function formatShortDate(key: string, includeYear: boolean): string {
+function formatShortDate(key: string, includeYear: boolean, locale: Locale): string {
   const date = parseDateKey(key);
   if (!date) return key;
-  return new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", {
     day: "2-digit",
     month: "short",
     ...(includeYear ? { year: "numeric" } : {}),
   }).format(date);
 }
 
-function formatRangeSummary(start: string, end: string): string {
-  if (!start && !end) return "All Dates";
-  if (start && !end) return `From ${formatShortDate(start, true)}`;
-  if (!start && end) return `Until ${formatShortDate(end, true)}`;
-  if (start === end) return formatShortDate(start, true);
+function formatRangeSummary(
+  start: string,
+  end: string,
+  locale: Locale,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
+): string {
+  if (!start && !end) return t("date.allDates");
+  if (start && !end) return t("date.from", { date: formatShortDate(start, true, locale) });
+  if (!start && end) return t("date.until", { date: formatShortDate(end, true, locale) });
+  if (start === end) return formatShortDate(start, true, locale);
 
   const sameYear = start.slice(0, 4) === end.slice(0, 4);
-  return `${formatShortDate(start, !sameYear)} – ${formatShortDate(end, true)}`;
+  return `${formatShortDate(start, !sameYear, locale)} – ${formatShortDate(end, true, locale)}`;
 }
 
 function buildMonthGrid(year: number, monthIndex: number): Array<{ key: string; day: number; inMonth: boolean }> {
@@ -63,6 +72,7 @@ function buildMonthGrid(year: number, monthIndex: number): Array<{ key: string; 
 }
 
 export function DateRangePicker({ startDate, endDate, onChange, className }: DateRangePickerProps) {
+  const { locale, t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [draftStart, setDraftStart] = useState<string>("");
@@ -110,10 +120,11 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
 
   const monthLabel = useMemo(
     () =>
-      new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" }).format(
-        new Date(viewMonth.year, viewMonth.month, 1),
-      ),
-    [viewMonth.year, viewMonth.month],
+      new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", {
+        month: "long",
+        year: "numeric",
+      }).format(new Date(viewMonth.year, viewMonth.month, 1)),
+    [viewMonth.year, viewMonth.month, locale],
   );
 
   // Determine visual highlight range (either active draft hover preview or committed range).
@@ -194,11 +205,11 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
           onClick={openPopover}
           aria-expanded={open}
           aria-haspopup="dialog"
-          aria-label="Select date range"
+          aria-label={t("date.selectRange")}
           className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] focus:outline-none"
         >
           <Calendar className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-          <span className="tabular-nums">{formatRangeSummary(startDate, endDate)}</span>
+          <span className="tabular-nums">{formatRangeSummary(startDate, endDate, locale, t)}</span>
         </button>
 
         {hasRange && (
@@ -208,7 +219,7 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
               onChange("", "");
               setDraftStart("");
             }}
-            aria-label="Clear date range"
+            aria-label={t("date.clearRange")}
             className="mr-1.5 flex h-5 w-5 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
           >
             <X className="h-3 w-3" aria-hidden="true" />
@@ -219,23 +230,23 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
       {open && (
         <div
           role="dialog"
-          aria-label="Date range picker"
+          aria-label={locale === "id" ? "Pemilih rentang tanggal" : "Date range picker"}
           className="absolute top-full left-0 z-30 mt-2 flex flex-col overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] shadow-xl sm:flex-row"
         >
           {/* Quick Presets */}
           <div className="flex flex-row flex-wrap gap-1 border-b border-[var(--border-card)] bg-[var(--surface-input)] p-2.5 sm:w-36 sm:flex-col sm:border-r sm:border-b-0">
             <span className="hidden px-2 pb-1 text-[10px] font-bold tracking-wider text-[var(--ink-muted)] uppercase sm:block">
-              Quick Range
+              {t("date.quickRange")}
             </span>
             {[
-              { label: "Today", action: () => applyPreset("today") },
-              { label: "Last 7 Days", action: () => applyPreset(7) },
-              { label: "Last 30 Days", action: () => applyPreset(30) },
-              { label: "This Month", action: () => applyPreset("month") },
-              { label: "All Time", action: () => applyPreset("clear") },
+              { key: "today", label: t("date.today"), action: () => applyPreset("today") },
+              { key: "7d", label: t("date.last7Days"), action: () => applyPreset(7) },
+              { key: "30d", label: t("date.last30Days"), action: () => applyPreset(30) },
+              { key: "month", label: t("date.thisMonth"), action: () => applyPreset("month") },
+              { key: "all", label: t("date.allTime"), action: () => applyPreset("clear") },
             ].map((preset) => (
               <button
-                key={preset.label}
+                key={preset.key}
                 type="button"
                 onClick={preset.action}
                 className="rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
@@ -251,7 +262,7 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
               <button
                 type="button"
                 onClick={() => shiftMonth(-1)}
-                aria-label="Previous month"
+                aria-label={locale === "id" ? "Bulan sebelumnya" : "Previous month"}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
               >
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -260,7 +271,7 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
               <button
                 type="button"
                 onClick={() => shiftMonth(1)}
-                aria-label="Next month"
+                aria-label={locale === "id" ? "Bulan berikutnya" : "Next month"}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
               >
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -268,7 +279,7 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
             </div>
 
             <div className="mb-1 grid grid-cols-7 text-center text-[10px] font-bold text-[var(--ink-muted)]">
-              {WEEKDAYS.map((day) => (
+              {WEEKDAYS_BY_LOCALE[locale].map((day) => (
                 <span key={day} className="py-1">
                   {day}
                 </span>
@@ -316,7 +327,9 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
             {/* Footer Hint */}
             <div className="mt-2.5 flex items-center justify-between border-t border-[var(--border-card)] pt-2 text-[11px] text-[var(--ink-secondary)]">
               <span className="truncate">
-                {draftStart ? "Select end date" : formatRangeSummary(startDate, endDate)}
+                {draftStart
+                  ? t("date.selectEndDate")
+                  : formatRangeSummary(startDate, endDate, locale, t)}
               </span>
               {draftStart && (
                 <button
@@ -328,7 +341,7 @@ export function DateRangePicker({ startDate, endDate, onChange, className }: Dat
                   }}
                   className="shrink-0 font-semibold text-[var(--gold)] hover:underline"
                 >
-                  Single day
+                  {t("date.singleDay")}
                 </button>
               )}
             </div>

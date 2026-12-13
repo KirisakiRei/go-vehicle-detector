@@ -16,10 +16,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
-import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
+import { EmptyState, LoadingState, UnavailableState, useErrorToast } from "../../../components/ui/States";
+import { toast } from "../../../components/ui/Toast";
 import { cn } from "../../../lib/cn";
+import { getFriendlyError } from "../../../lib/errorMessage";
 import { formatDirectionMode, formatGateType } from "../../../lib/format";
 import { resolveDirectionMode } from "../../../lib/geometry";
+import { useI18n } from "../../../lib/i18n";
 import { buildSourceRtspUrl } from "../../../lib/rtsp";
 import type { Camera, DirectionMode, DiscoveredCamera, GateType } from "../../../types/domain";
 import { useSites } from "../../sites/hooks/useSites";
@@ -45,8 +48,6 @@ const createCameraSchema = z.object({
   gate_type: z.enum(["four_wheeler", "motorcycle", "mixed"]),
   direction_mode: z.enum(["in", "out", "both"]),
   source_rtsp_url: z.string().trim().max(512),
-  rtsp_url: z.string().trim().max(512),
-  webrtc_url: z.string().trim().max(512),
 });
 
 function slugifyCameraId(rawName: string): string {
@@ -62,6 +63,7 @@ function slugifyCameraId(rawName: string): string {
 }
 
 export function CamerasPage() {
+  const { locale, t } = useI18n();
   const navigate = useNavigate();
   const { can } = useAuth();
   const canCreate = can(PERMISSIONS.CAMERAS_CREATE);
@@ -92,9 +94,6 @@ export function CamerasPage() {
   const [cameraRtspPath, setCameraRtspPath] = useState("/stream1");
 
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [rtspUrl, setRtspUrl] = useState("");
-  const [webrtcUrl, setWebrtcUrl] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
 
   const sites = sitesQuery.data?.items ?? [];
   const effectiveSiteId = siteId || (sites[0]?.code ?? "");
@@ -127,9 +126,6 @@ export function CamerasPage() {
     setShowPassword(false);
     setCameraRtspPath("/stream1");
     setShowAdvanced(false);
-    setRtspUrl("");
-    setWebrtcUrl("");
-    setFormError(null);
     discoverCameras.reset();
   }
 
@@ -144,16 +140,18 @@ export function CamerasPage() {
       setName(cam.name);
     }
     setCameraRtspPath(cam.suggested_rtsp_path || "/stream1");
-    setFormError(null);
   }
 
   function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFormError(null);
     if (selectedDiscovered && !cameraPassword.trim()) {
-      setFormError("Enter the camera password before saving, or switch to manual URL.");
+      toast.error(
+        locale === "id" ? "Kata sandi kamera diperlukan" : "Camera password required",
+        t("cam.passwordRequired"),
+      );
       return;
     }
+
     const resolvedSourceRtsp = selectedDiscovered
       ? buildSourceRtspUrl(
           selectedDiscovered.ip,
@@ -170,22 +168,26 @@ export function CamerasPage() {
       gate_type: gateType,
       direction_mode: directionMode,
       source_rtsp_url: resolvedSourceRtsp,
-      rtsp_url: rtspUrl,
-      webrtc_url: webrtcUrl,
     });
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? "Invalid camera payload");
+      toast.error(
+        locale === "id" ? "Data kamera belum lengkap" : "Check camera details",
+        getFriendlyError(
+          parsed.error.issues[0]?.message,
+          locale,
+          locale === "id"
+            ? "Periksa kembali data kamera lalu coba lagi."
+            : "Check the camera details and try again.",
+        ),
+      );
       return;
     }
 
     const { direction_mode: selectedDirectionMode, ...cameraFields } = parsed.data;
-
     createCamera.mutate(
       {
         ...cameraFields,
         source_rtsp_url: cameraFields.source_rtsp_url || undefined,
-        rtsp_url: cameraFields.rtsp_url || undefined,
-        webrtc_url: cameraFields.webrtc_url || undefined,
         target_fps: 12,
         confidence_threshold: 0.35,
         min_track_frames: 4,
@@ -212,9 +214,18 @@ export function CamerasPage() {
         onSuccess: (created) => {
           setShowCreateModal(false);
           resetCreateForm();
+          toast.success(
+            locale === "id" ? "Kamera ditambahkan" : "Camera added",
+            created.name,
+          );
           navigate(`/cameras/${encodeURIComponent(created.camera_id)}/calibrate`);
         },
-        onError: (err) => setFormError(err.message),
+        onError: (err) => {
+          toast.error(
+            locale === "id" ? "Gagal menambah kamera" : "Unable to add camera",
+            getFriendlyError(err, locale),
+          );
+        },
       },
     );
   }
@@ -223,32 +234,54 @@ export function CamerasPage() {
     if (!deleteTarget) {
       return;
     }
+    const targetName = deleteTarget.name;
     deleteCamera.mutate(deleteTarget.camera_id, {
-      onSuccess: () => setDeleteTarget(null),
+      onSuccess: () => {
+        setDeleteTarget(null);
+        toast.success(
+          locale === "id" ? "Kamera dihapus" : "Camera deleted",
+          targetName,
+        );
+      },
+      onError: (err) => {
+        toast.error(
+          locale === "id" ? "Gagal menghapus kamera" : "Unable to delete camera",
+          getFriendlyError(err, locale),
+        );
+      },
     });
   }
+
+  useErrorToast(
+    camerasQuery.error,
+    locale === "id" ? "Gagal memuat daftar kamera" : "Unable to load cameras",
+  );
+  useErrorToast(
+    discoverCameras.error,
+    locale === "id" ? "Pemindaian jaringan gagal" : "Network scan failed",
+  );
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">Cameras</h1>
-          <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Manage gate cameras, stream links, and counting zones.
-          </p>
+          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
+            {t("cam.title")}
+          </h1>
+          <p className="mt-1 text-sm text-[var(--ink-secondary)]">{t("cam.subtitle")}</p>
         </div>
         {canCreate && (
           <Button onClick={handleOpenCreateModal}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            Add Camera
+            {t("cam.addCamera")}
           </Button>
         )}
       </div>
 
-      {camerasQuery.isLoading && <LoadingState label="Loading cameras..." />}
+      {camerasQuery.isLoading && <LoadingState label={t("cam.loading")} />}
       {camerasQuery.error && (
-        <ErrorBanner
-          message={camerasQuery.error.message}
+        <UnavailableState
+          title={locale === "id" ? "Daftar kamera belum tersedia" : "Camera list unavailable"}
           onRetry={() => void camerasQuery.refetch()}
         />
       )}
@@ -256,13 +289,13 @@ export function CamerasPage() {
         !camerasQuery.error &&
         (!camerasQuery.data || camerasQuery.data.items.length === 0) && (
           <EmptyState
-            title="No cameras added yet"
-            description="Create a site first, then add a camera to configure its counting zone."
+            title={t("cam.emptyTitle")}
+            description={t("cam.emptyDesc")}
             action={
               canCreate ? (
                 <Button variant="gold" onClick={handleOpenCreateModal}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
-                  Add Camera
+                  {t("cam.addCamera")}
                 </Button>
               ) : undefined
             }
@@ -291,27 +324,33 @@ export function CamerasPage() {
 
                   <dl className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3.5 text-xs">
                     <div>
-                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">Gate</dt>
+                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                        {t("cam.gate")}
+                      </dt>
                       <dd className="mt-0.5 font-semibold text-[var(--ink-primary)]">
-                        {formatGateType(cam.gate_type)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">Lane</dt>
-                      <dd className="mt-0.5 font-semibold text-[var(--ink-primary)]">
-                        {formatDirectionMode(resolveDirectionMode(cam.counting_zone))}
+                        {formatGateType(cam.gate_type, locale)}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                        Frame Rate
+                        {t("cam.lane")}
+                      </dt>
+                      <dd className="mt-0.5 font-semibold text-[var(--ink-primary)]">
+                        {formatDirectionMode(resolveDirectionMode(cam.counting_zone), locale)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                        {t("cam.frameRate")}
                       </dt>
                       <dd className="mt-0.5 font-mono font-semibold text-[var(--ink-primary)] tabular-nums">
                         {cam.effective_fps.toFixed(1)} / {cam.target_fps} FPS
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">Location</dt>
+                      <dt className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                        {t("cam.location")}
+                      </dt>
                       <dd className="mt-0.5 truncate font-mono font-medium text-[var(--ink-secondary)]">
                         {cam.site_id}
                       </dd>
@@ -326,7 +365,7 @@ export function CamerasPage() {
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--navy)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--navy-hover)]"
                     >
                       <Radio className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                      Live
+                      {t("cam.live")}
                     </Link>
                     {canEdit && (
                       <Link
@@ -334,7 +373,7 @@ export function CamerasPage() {
                         className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-sand-hover)]"
                       >
                         <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                        Calibrate
+                        {t("cam.calibrate")}
                       </Link>
                     )}
                   </div>
@@ -377,17 +416,16 @@ export function CamerasPage() {
                   id="register-camera-title"
                   className="text-base font-bold tracking-tight text-[var(--ink-primary)]"
                 >
-                  Add Camera
+                  {t("cam.addCamera")}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  Scan your local network or paste the camera RTSP address. Stream relay and
-                  detection start automatically.
+                  {t("cam.drawerDesc")}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                aria-label="Close drawer"
+                aria-label={t("common.close")}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -401,10 +439,10 @@ export function CamerasPage() {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold text-[var(--ink-primary)]">
-                      Local Network Discovery
+                      {t("cam.discoveryTitle")}
                     </p>
                     <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-                      Find ONVIF IP cameras on the same subnet.
+                      {t("cam.discoveryDesc")}
                     </p>
                   </div>
                   <Button
@@ -419,19 +457,13 @@ export function CamerasPage() {
                     ) : (
                       <Radar className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
                     )}
-                    {discoverCameras.isPending ? "Scanning..." : "Scan Network"}
+                    {discoverCameras.isPending ? t("cam.scanning") : t("cam.scanNetwork")}
                   </Button>
                 </div>
 
-                {discoverCameras.error && (
-                  <p className="mt-2.5 text-xs font-medium text-[var(--crimson)]">
-                    {discoverCameras.error.message}
-                  </p>
-                )}
-
                 {discoverCameras.data && discoverCameras.data.length === 0 && (
                   <p className="mt-2.5 text-xs text-[var(--ink-muted)]">
-                    No ONVIF cameras replied on this subnet. Enter the RTSP address manually below.
+                    {t("cam.noOnvif")}
                   </p>
                 )}
 
@@ -470,7 +502,7 @@ export function CamerasPage() {
               <form id="add-camera-form" onSubmit={handleCreate} className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="cam-site" className="ll-label">
-                    Location
+                    {t("cam.location")}
                   </label>
                   <select
                     id="cam-site"
@@ -478,7 +510,7 @@ export function CamerasPage() {
                     onChange={(e) => setSiteId(e.target.value)}
                     className="ll-input mt-1.5"
                   >
-                    <option value="">Select location</option>
+                    <option value="">{t("cam.selectLocation")}</option>
                     {sites.map((site) => (
                       <option key={site.id} value={site.code}>
                         {site.name}
@@ -489,7 +521,7 @@ export function CamerasPage() {
 
                 <div>
                   <label htmlFor="cam-name" className="ll-label">
-                    Camera Name
+                    {t("cam.cameraName")}
                   </label>
                   <input
                     id="cam-name"
@@ -507,7 +539,7 @@ export function CamerasPage() {
 
                 <div>
                   <label htmlFor="cam-gate-type" className="ll-label">
-                    Gate Type
+                    {t("cam.gateType")}
                   </label>
                   <select
                     id="cam-gate-type"
@@ -515,15 +547,15 @@ export function CamerasPage() {
                     onChange={(e) => setGateType(e.target.value as GateType)}
                     className="ll-input mt-1.5"
                   >
-                    <option value="four_wheeler">4-Wheeler Gate</option>
-                    <option value="motorcycle">Motorcycle Gate</option>
-                    <option value="mixed">Mixed Gate</option>
+                    <option value="four_wheeler">{t("common.fourWheelerGate")}</option>
+                    <option value="motorcycle">{t("common.motorcycleGate")}</option>
+                    <option value="mixed">{t("common.mixedGate")}</option>
                   </select>
                 </div>
 
                 <div>
                   <label htmlFor="cam-direction-mode" className="ll-label">
-                    Lane Direction
+                    {t("cam.trafficDirection")}
                   </label>
                   <select
                     id="cam-direction-mode"
@@ -531,9 +563,9 @@ export function CamerasPage() {
                     onChange={(e) => setDirectionMode(e.target.value as DirectionMode)}
                     className="ll-input mt-1.5"
                   >
-                    <option value="in">Entry Only</option>
-                    <option value="out">Exit Only</option>
-                    <option value="both">Two-Way</option>
+                    <option value="in">{t("common.entryOnly")}</option>
+                    <option value="out">{t("common.exitOnly")}</option>
+                    <option value="both">{t("common.both")}</option>
                   </select>
                 </div>
 
@@ -541,20 +573,20 @@ export function CamerasPage() {
                   <div className="space-y-3 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3.5 sm:col-span-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[var(--ink-primary)]">
-                        Credentials for {selectedDiscovered.ip}
+                        {t("cam.credentialsFor", { ip: selectedDiscovered.ip })}
                       </span>
                       <button
                         type="button"
                         onClick={() => setSelectedDiscovered(null)}
                         className="text-[11px] font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                       >
-                        Enter URL manually
+                        {t("cam.enterManually")}
                       </button>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-3">
                       <div>
                         <label htmlFor="cam-user" className="ll-label">
-                          Username
+                          {t("cam.username")}
                         </label>
                         <input
                           id="cam-user"
@@ -565,7 +597,7 @@ export function CamerasPage() {
                       </div>
                       <div>
                         <label htmlFor="cam-pass" className="ll-label">
-                          Password
+                          {t("cam.password")}
                         </label>
                         <div className="relative mt-1">
                           <input
@@ -573,12 +605,12 @@ export function CamerasPage() {
                             type={showPassword ? "text" : "password"}
                             value={cameraPassword}
                             onChange={(e) => setCameraPassword(e.target.value)}
-                            placeholder="Camera password"
+                            placeholder={t("cam.passwordPlaceholder")}
                             className="ll-input pr-9 text-xs"
                           />
                           <button
                             type="button"
-                            aria-label={showPassword ? "Hide password" : "Show password"}
+                            aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
                             onClick={() => setShowPassword((prev) => !prev)}
                             className="absolute inset-y-0 right-0 flex items-center px-2.5 text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)]"
                           >
@@ -592,7 +624,7 @@ export function CamerasPage() {
                       </div>
                       <div>
                         <label htmlFor="cam-path" className="ll-label">
-                          Stream Path
+                          {t("cam.streamPath")}
                         </label>
                         <input
                           id="cam-path"
@@ -606,7 +638,7 @@ export function CamerasPage() {
                 ) : (
                   <div className="sm:col-span-2">
                     <label htmlFor="cam-source-rtsp" className="ll-label">
-                      Camera RTSP Address
+                      {t("cam.rtspAddress")}
                     </label>
                     <input
                       id="cam-source-rtsp"
@@ -618,7 +650,7 @@ export function CamerasPage() {
                   </div>
                 )}
 
-                {/* Collapsible Advanced Overrides */}
+                {/* Collapsible Advanced Settings (Camera ID only; relay & WebRTC links auto-generated by MediaMTX) */}
                 <div className="sm:col-span-2">
                   <button
                     type="button"
@@ -632,69 +664,40 @@ export function CamerasPage() {
                       )}
                       aria-hidden="true"
                     />
-                    Advanced settings
+                    {t("cam.advancedSettings")}
                   </button>
 
                   {showAdvanced && (
-                    <div className="mt-3 grid gap-3 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3.5 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
-                        <label htmlFor="cam-id" className="ll-label">
-                          Camera ID
-                        </label>
-                        <input
-                          id="cam-id"
-                          value={effectiveCameraId}
-                          onChange={(e) => {
-                            setCustomCameraId(true);
-                            setCameraId(e.target.value);
-                          }}
-                          placeholder="cam-gate-north-r4"
-                          className="ll-input mt-1 font-mono text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="cam-rtsp" className="ll-label">
-                          Relay RTSP Override
-                        </label>
-                        <input
-                          id="cam-rtsp"
-                          value={rtspUrl}
-                          onChange={(e) => setRtspUrl(e.target.value)}
-                          placeholder="Auto from MediaMTX"
-                          className="ll-input mt-1 font-mono text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="cam-webrtc" className="ll-label">
-                          WebRTC Override
-                        </label>
-                        <input
-                          id="cam-webrtc"
-                          value={webrtcUrl}
-                          onChange={(e) => setWebrtcUrl(e.target.value)}
-                          placeholder="Auto from MediaMTX"
-                          className="ll-input mt-1 font-mono text-xs"
-                        />
-                      </div>
+                    <div className="mt-3 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] p-3.5">
+                      <label htmlFor="cam-id" className="ll-label">
+                        {t("cam.cameraId")}
+                      </label>
+                      <input
+                        id="cam-id"
+                        value={effectiveCameraId}
+                        onChange={(e) => {
+                          setCustomCameraId(true);
+                          setCameraId(e.target.value);
+                        }}
+                        placeholder="cam-gate-north-r4"
+                        className="ll-input mt-1 font-mono text-xs"
+                      />
+                      <p className="mt-1.5 text-[11px] text-[var(--ink-muted)]">
+                        {t("cam.cameraIdHint")}
+                      </p>
                     </div>
                   )}
                 </div>
-
-                {formError && (
-                  <p role="alert" className="text-xs font-semibold text-[var(--crimson)] sm:col-span-2">
-                    {formError}
-                  </p>
-                )}
               </form>
             </div>
 
             {/* Sticky Footer */}
             <div className="flex items-center justify-end gap-2.5 border-t border-[var(--border-card)] bg-[var(--surface-input)]/70 px-6 py-4">
               <Button type="button" variant="secondary" onClick={() => setShowCreateModal(false)}>
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button type="submit" form="add-camera-form" disabled={createCamera.isPending}>
-                {createCamera.isPending ? "Saving..." : "Save & Calibrate"}
+                {createCamera.isPending ? t("common.saving") : t("cam.saveAndCalibrate")}
               </Button>
             </div>
           </aside>
@@ -723,7 +726,7 @@ export function CamerasPage() {
                   id="delete-camera-title"
                   className="text-base font-bold text-[var(--ink-primary)]"
                 >
-                  Delete {deleteTarget.name} permanently?
+                  {t("cam.deleteTitle", { name: deleteTarget.name })}
                 </h2>
                 <p className="mt-0.5 font-mono text-xs text-[var(--ink-secondary)]">
                   {deleteTarget.camera_id} · {deleteTarget.site_id}
@@ -732,21 +735,21 @@ export function CamerasPage() {
             </div>
 
             <ul className="mt-4 space-y-1.5 rounded-xl bg-[var(--crimson-soft)] px-4 py-3 text-xs text-[var(--crimson)]">
-              <li>• Stream relay, detector tracking, and zone calibration will stop immediately.</li>
-              <li>• Past crossing records stay in the event log.</li>
-              <li>• This action cannot be undone.</li>
+              <li>• {t("cam.deleteNote1")}</li>
+              <li>• {t("cam.deleteNote2")}</li>
+              <li>• {t("cam.deleteNote3")}</li>
             </ul>
 
             <div className="mt-5 flex items-center justify-end gap-2.5">
               <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="danger"
                 disabled={deleteCamera.isPending}
                 onClick={handleConfirmDelete}
               >
-                {deleteCamera.isPending ? "Deleting..." : "Delete Permanently"}
+                {deleteCamera.isPending ? t("common.deleting") : t("cam.deleteConfirm")}
               </Button>
             </div>
           </div>

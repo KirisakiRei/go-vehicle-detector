@@ -48,6 +48,15 @@ type CountingBranch struct {
 	Line  []NormalizedPoint `json:"line"`
 }
 
+type CountingLane struct {
+	ID        string            `json:"id"`
+	Label     string            `json:"label"`
+	Direction string            `json:"direction"`
+	Color     string            `json:"color,omitempty"`
+	EntryLine []NormalizedPoint `json:"entry_line"`
+	ExitLine  []NormalizedPoint `json:"exit_line"`
+}
+
 type CountingZone struct {
 	EntryLine        []NormalizedPoint `json:"entry_line"`
 	ExitLine         []NormalizedPoint `json:"exit_line"`
@@ -55,10 +64,30 @@ type CountingZone struct {
 	DirectionMode    string            `json:"direction_mode,omitempty"`
 	ShowLinesOverlay *bool             `json:"show_lines_overlay,omitempty"`
 	Branches         []CountingBranch  `json:"branches,omitempty"`
+	Lanes            []CountingLane    `json:"lanes,omitempty"`
 }
 
 // EffectiveDirectionMode normalizes legacy counting zones without an explicit direction_mode.
 func (z CountingZone) EffectiveDirectionMode() string {
+	if len(z.Lanes) > 0 {
+		hasIn, hasOut := false, false
+		for _, lane := range z.Lanes {
+			if lane.Direction == "in" {
+				hasIn = true
+			} else if lane.Direction == "out" {
+				hasOut = true
+			}
+		}
+		if hasIn && hasOut {
+			return "both"
+		}
+		if hasOut {
+			return "out"
+		}
+		if hasIn {
+			return "in"
+		}
+	}
 	switch z.DirectionMode {
 	case "in", "out", "both":
 		return z.DirectionMode

@@ -50,7 +50,7 @@ describe("SystemMonitoringPage", () => {
 
     renderWithQuery(<SystemMonitoringPage />);
 
-    expect(await screen.findByText("System Monitoring")).toBeInTheDocument();
+    expect(await screen.findByText("System Status")).toBeInTheDocument();
     expect(screen.getByText("34.5%")).toBeInTheDocument();
     expect(screen.getByText("37.5%")).toBeInTheDocument();
     expect(screen.getByText("24.1%")).toBeInTheDocument();
@@ -81,6 +81,6 @@ describe("SystemMonitoringPage", () => {
 
     renderWithQuery(<SystemMonitoringPage />);
 
-    expect(await screen.findByText("No detector worker telemetry yet")).toBeInTheDocument();
+    expect(await screen.findByText("No detection service connected")).toBeInTheDocument();
   });
 });

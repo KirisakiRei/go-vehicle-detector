@@ -1,6 +1,8 @@
-import { AlertCircle, CheckCircle2, KeyRound, Loader2, X } from "lucide-react";
+import { KeyRound, Loader2, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { ApiError } from "../../api/client";
+import { toast } from "../../components/ui/Toast";
+import { getFriendlyError } from "../../lib/errorMessage";
+import { useI18n } from "../../lib/i18n";
 import { usersApi } from "../users/api/usersApi";
 
 interface ChangePasswordModalProps {
@@ -9,20 +11,17 @@ interface ChangePasswordModalProps {
 }
 
 export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps) {
+  const { locale, t } = useI18n();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
-    setError(null);
-    setSuccess(false);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -35,26 +34,23 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
 
     if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters.");
+      toast.error(t("pw.title"), t("pw.minLengthError"));
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("New password confirmation does not match.");
+      toast.error(t("pw.title"), t("pw.mismatchError"));
       return;
     }
 
     setSubmitting(true);
     try {
       await usersApi.changeOwnPassword(currentPassword, newPassword);
-      setSuccess(true);
-      setTimeout(() => {
-        onClose();
-      }, 900);
+      toast.success(t("pw.title"), t("pw.updateSuccess"));
+      onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to update password.");
+      toast.error(t("pw.title"), getFriendlyError(err, locale, t("pw.updateFailed")));
     } finally {
       setSubmitting(false);
     }
@@ -81,17 +77,15 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
             </div>
             <div>
               <h2 id="change-password-title" className="text-base font-bold text-[var(--ink-primary)]">
-                Change Password
+                {t("pw.title")}
               </h2>
-              <p className="text-xs text-[var(--ink-secondary)]">
-                Use at least 8 characters for your account password.
-              </p>
+              <p className="text-xs text-[var(--ink-secondary)]">{t("pw.subtitle")}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("common.close")}
             className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -101,7 +95,7 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label htmlFor="cp-current" className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]">
-              Current Password
+              {t("pw.current")}
             </label>
             <input
               id="cp-current"
@@ -110,14 +104,14 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
               onChange={(e) => setCurrentPassword(e.target.value)}
               autoComplete="current-password"
               required
-              disabled={submitting || success}
+              disabled={submitting}
               className="ll-input"
             />
           </div>
 
           <div>
             <label htmlFor="cp-new" className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]">
-              New Password
+              {t("pw.new")}
             </label>
             <input
               id="cp-new"
@@ -127,14 +121,14 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
               autoComplete="new-password"
               required
               minLength={8}
-              disabled={submitting || success}
+              disabled={submitting}
               className="ll-input"
             />
           </div>
 
           <div>
             <label htmlFor="cp-confirm" className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]">
-              Confirm New Password
+              {t("pw.confirm")}
             </label>
             <input
               id="cp-confirm"
@@ -144,27 +138,10 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
               autoComplete="new-password"
               required
               minLength={8}
-              disabled={submitting || success}
+              disabled={submitting}
               className="ll-input"
             />
           </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[var(--crimson)]/30 bg-[var(--crimson-soft)] px-3 py-2.5 text-xs text-[var(--crimson)]"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {success && (
-            <div className="flex items-center gap-2 rounded-xl border border-[var(--emerald)]/30 bg-[var(--emerald-soft)] px-3 py-2.5 text-xs font-medium text-[var(--emerald)]">
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Password updated successfully.</span>
-            </div>
-          )}
 
           <div className="flex justify-end gap-2.5 pt-2">
             <button
@@ -172,15 +149,15 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
               onClick={onClose}
               className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-4 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 hover:bg-[var(--surface-sand)] active:scale-[0.97]"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="submit"
-              disabled={submitting || success || !currentPassword || !newPassword || !confirmPassword}
+              disabled={submitting || !currentPassword || !newPassword || !confirmPassword}
               className="inline-flex items-center gap-2 rounded-xl bg-[var(--navy)] px-4 py-2 text-xs font-semibold text-white transition-[transform,background-color,opacity] duration-150 hover:bg-[var(--navy-hover)] active:scale-[0.97] disabled:opacity-55"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              <span>Update Password</span>
+              <span>{submitting ? t("pw.updating") : t("pw.submit")}</span>
             </button>
           </div>
         </form>

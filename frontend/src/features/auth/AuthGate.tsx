@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   AUTH_UNAUTHORIZED_EVENT,
   apiClient,
@@ -15,8 +16,26 @@ import {
   getAuthToken,
   setAuthToken,
 } from "../../api/client";
+import { NotFoundPage, ServerErrorPage } from "../../components/ui/ErrorPages";
+import { useI18n } from "../../lib/i18n";
 import { ALL_PERMISSIONS, type AuthUser, LOCAL_DEV_USER } from "./authTypes";
 import { LoginPage } from "./LoginPage";
+
+const KNOWN_APP_PATH_PATTERNS = [
+  /^\/$/,
+  /^\/live$/,
+  /^\/cameras$/,
+  /^\/cameras\/[^/]+\/calibrate$/,
+  /^\/events$/,
+  /^\/sites$/,
+  /^\/system$/,
+  /^\/users$/,
+  /^\/lab$/,
+];
+
+function isKnownAppPath(pathname: string): boolean {
+  return KNOWN_APP_PATH_PATTERNS.some((pattern) => pattern.test(pathname));
+}
 
 interface AuthStatusResponse {
   auth_enabled: boolean;
@@ -61,7 +80,10 @@ export function useAuth(): AuthContextValue {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [checking, setChecking] = useState(true);
   const [authEnabled, setAuthEnabled] = useState(false);
   const [authenticated, setAuthenticated] = useState(() => Boolean(getAuthToken()));
@@ -157,9 +179,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
           });
         }
       }
+      if (!isKnownAppPath(location.pathname)) {
+        navigate("/", { replace: true });
+      }
       setAuthenticated(true);
     },
-    [loadCurrentUser, queryClient],
+    [loadCurrentUser, location.pathname, navigate, queryClient],
   );
 
   const logout = useCallback(() => {
@@ -169,7 +194,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (authEnabled) {
       setAuthenticated(false);
     }
-  }, [authEnabled, queryClient]);
+    navigate("/", { replace: true });
+  }, [authEnabled, navigate, queryClient]);
 
   const refreshProfile = useCallback(async () => {
     if (!authEnabled || !getAuthToken()) return;
@@ -198,12 +224,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--surface-canvas)] text-sm text-[var(--ink-secondary)]">
         <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--border-strong)] border-t-[var(--navy)]" />
-        <span>Connecting to control room...</span>
+        <span>{t("state.loadingDefault")}</span>
       </div>
     );
   }
 
   if (authEnabled && !authenticated) {
+    if (location.pathname === "/500") {
+      return <ServerErrorPage fullScreen />;
+    }
+    if (!isKnownAppPath(location.pathname)) {
+      return <NotFoundPage fullScreen isAuthenticated={false} />;
+    }
     return <LoginPage onLogin={handleLogin} />;
   }
 

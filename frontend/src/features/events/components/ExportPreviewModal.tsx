@@ -10,10 +10,12 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
-import { EmptyState, ErrorBanner } from "../../../components/ui/States";
+import { EmptyState, UnavailableState } from "../../../components/ui/States";
 import { toast } from "../../../components/ui/Toast";
 import { cn } from "../../../lib/cn";
+import { getFriendlyError } from "../../../lib/errorMessage";
 import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
+import { useI18n } from "../../../lib/i18n";
 import type { CrossingEvent } from "../../../types/domain";
 import {
   eventsApi,
@@ -40,6 +42,7 @@ export function ExportPreviewModal({
   siteNameByCode,
   onClose,
 }: ExportPreviewModalProps) {
+  const { locale, t } = useI18n();
   const [scope, setScope] = useState<ExportScope>(hasFilters ? "filtered" : "all");
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -111,7 +114,13 @@ export function ExportPreviewModal({
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
-          setError(err instanceof Error ? err.message : "Failed to load PDF preview.");
+          const msg = getFriendlyError(
+            err,
+            locale,
+            locale === "id" ? "Pratinjau PDF tidak dapat dimuat." : "Unable to load PDF preview.",
+          );
+          setError(msg);
+          toast.error(t("export.pdfTitle"), msg);
         })
         .finally(() => {
           if (!controller.signal.aborted) {
@@ -138,7 +147,13 @@ export function ExportPreviewModal({
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
-          setError(err instanceof Error ? err.message : "Failed to load Excel preview.");
+          const msg = getFriendlyError(
+            err,
+            locale,
+            locale === "id" ? "Pratinjau tabel tidak dapat dimuat." : "Unable to load spreadsheet preview.",
+          );
+          setError(msg);
+          toast.error(t("export.excelTitle"), msg);
         })
         .finally(() => {
           if (!controller.signal.aborted) {
@@ -153,7 +168,7 @@ export function ExportPreviewModal({
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [format, effectiveParams]);
+  }, [format, effectiveParams, locale, t]);
 
   const excelSummary = useMemo(() => {
     let entries = 0;
@@ -179,7 +194,7 @@ export function ExportPreviewModal({
     if (isPdf) {
       if (!pdfBlob) return;
       eventsApi.triggerBlobDownload(pdfBlob, pdfFilename || "crossing-report.pdf");
-      toast.success("PDF report downloaded", pdfFilename || "crossing-report.pdf");
+      toast.success(t("export.pdfDownloaded"), pdfFilename || "crossing-report.pdf");
       return;
     }
 
@@ -187,11 +202,14 @@ export function ExportPreviewModal({
     setError(null);
     try {
       const filename = await eventsApi.exportReport({ ...effectiveParams, format: "xlsx" });
-      toast.success("Excel report downloaded", filename);
+      toast.success(t("export.excelDownloaded"), filename);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to download Excel report.";
-      setError(message);
-      toast.error("Excel export failed", message);
+      const message = getFriendlyError(
+        err,
+        locale,
+        locale === "id" ? "Laporan Excel gagal diunduh." : "Unable to download Excel report.",
+      );
+      toast.error(t("export.excelFailed"), message);
     } finally {
       setDownloading(false);
     }
@@ -230,12 +248,15 @@ export function ExportPreviewModal({
                 id="export-preview-title"
                 className="truncate text-sm font-bold tracking-tight text-[var(--ink-primary)]"
               >
-                {isPdf ? "PDF Report Preview" : "Excel Spreadsheet Preview"}
+                {isPdf ? t("export.pdfTitle") : t("export.excelTitle")}
               </h2>
               <p className="truncate text-xs text-[var(--ink-secondary)]">
                 {isPdf
-                  ? pdfFilename || "Review report layout before downloading."
-                  : `Showing up to ${EXCEL_PREVIEW_LIMIT} rows · ${formatNumber(excelTotal)} total matching events`}
+                  ? pdfFilename || t("export.pdfHint")
+                  : t("export.excelHint", {
+                      limit: EXCEL_PREVIEW_LIMIT,
+                      total: formatNumber(excelTotal),
+                    })}
               </p>
             </div>
           </div>
@@ -258,7 +279,7 @@ export function ExportPreviewModal({
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
                   )}
                 >
-                  Filtered Data
+                  {t("export.filteredData")}
                 </button>
                 <button
                   type="button"
@@ -271,7 +292,7 @@ export function ExportPreviewModal({
                       : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
                   )}
                 >
-                  All Data
+                  {t("export.allData")}
                 </button>
               </div>
             )}
@@ -290,17 +311,17 @@ export function ExportPreviewModal({
               )}
               <span>
                 {downloading
-                  ? "Downloading..."
+                  ? t("export.downloading")
                   : isPdf
-                    ? "Download PDF"
-                    : "Download Excel (.xlsx)"}
+                    ? t("export.downloadPdf")
+                    : t("export.downloadExcel")}
               </span>
             </Button>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close preview"
+              aria-label={t("export.closePreview")}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -310,17 +331,21 @@ export function ExportPreviewModal({
 
         {/* Preview Body */}
         <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-input)] p-4">
-          {error && <ErrorBanner message={error} />}
-
           {loading ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-sm text-[var(--ink-secondary)]">
               <Loader2 className="h-6 w-6 animate-spin text-[var(--gold)]" aria-hidden="true" />
-              <span>{isPdf ? "Rendering PDF preview..." : "Loading spreadsheet preview..."}</span>
+              <span>{isPdf ? t("export.renderingPdf") : t("export.loadingExcel")}</span>
+            </div>
+          ) : error ? (
+            <div className="flex flex-1 items-center justify-center">
+              <UnavailableState
+                title={locale === "id" ? "Pratinjau laporan belum tersedia" : "Report preview unavailable"}
+              />
             </div>
           ) : isPdf ? (
             pdfUrl ? (
               <iframe
-                title="PDF Report Preview"
+                title={t("export.pdfTitle")}
                 src={`${pdfUrl}#toolbar=1&navpanes=0`}
                 className="h-full w-full flex-1 rounded-xl border border-[var(--border-card)] bg-white"
               />
@@ -328,11 +353,9 @@ export function ExportPreviewModal({
           ) : excelRows.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
               <EmptyState
-                title="No rows to export"
+                title={t("export.emptyTitle")}
                 description={
-                  scope === "filtered"
-                    ? "Switch to All Data above or adjust your active filters."
-                    : "There are no recorded crossing events yet."
+                  scope === "filtered" ? t("export.emptyFiltered") : t("export.emptyAll")
                 }
               />
             </div>
@@ -342,25 +365,25 @@ export function ExportPreviewModal({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-4 py-2.5 text-xs">
                 <div className="flex flex-wrap items-center gap-4 tabular-nums">
                   <span>
-                    <span className="text-[var(--ink-muted)]">Total rows: </span>
+                    <span className="text-[var(--ink-muted)]">{t("export.totalRows")}: </span>
                     <strong className="text-[var(--ink-primary)]">{formatNumber(excelTotal)}</strong>
                   </span>
                   <span>
-                    <span className="text-[var(--ink-muted)]">Previewing: </span>
+                    <span className="text-[var(--ink-muted)]">{t("export.previewing")}: </span>
                     <strong className="text-[var(--ink-primary)]">
                       {formatNumber(excelRows.length)}
                     </strong>
                   </span>
                   <span className="text-[var(--emerald)]">
-                    In: <strong>{formatNumber(excelSummary.entries)}</strong>
+                    {t("common.in")}: <strong>{formatNumber(excelSummary.entries)}</strong>
                   </span>
                   <span className="text-[var(--gold)]">
-                    Out: <strong>{formatNumber(excelSummary.exits)}</strong>
+                    {t("common.out")}: <strong>{formatNumber(excelSummary.exits)}</strong>
                   </span>
                 </div>
                 {excelTotal > EXCEL_PREVIEW_LIMIT && (
                   <span className="text-[11px] text-[var(--ink-muted)]">
-                    Full export includes all {formatNumber(excelTotal)} rows.
+                    {t("export.fullExportNote", { total: formatNumber(excelTotal) })}
                   </span>
                 )}
               </div>
@@ -371,13 +394,13 @@ export function ExportPreviewModal({
                   <thead className="sticky top-0 z-10 bg-[var(--navy)] text-[10px] font-bold tracking-wider text-white uppercase">
                     <tr>
                       <th className="border-r border-white/15 px-3 py-2.5 text-center">#</th>
-                      <th className="border-r border-white/15 px-3 py-2.5">Timestamp</th>
-                      <th className="border-r border-white/15 px-3 py-2.5">Camera</th>
-                      <th className="border-r border-white/15 px-3 py-2.5">Location</th>
-                      <th className="border-r border-white/15 px-3 py-2.5">Vehicle</th>
-                      <th className="border-r border-white/15 px-3 py-2.5">Direction</th>
-                      <th className="border-r border-white/15 px-3 py-2.5">Track</th>
-                      <th className="px-3 py-2.5 text-right">Confidence</th>
+                      <th className="border-r border-white/15 px-3 py-2.5">{t("events.colTime")}</th>
+                      <th className="border-r border-white/15 px-3 py-2.5">{t("events.colCamera")}</th>
+                      <th className="border-r border-white/15 px-3 py-2.5">{t("events.colLocation")}</th>
+                      <th className="border-r border-white/15 px-3 py-2.5">{t("events.colVehicle")}</th>
+                      <th className="border-r border-white/15 px-3 py-2.5">{t("events.colDirection")}</th>
+                      <th className="border-r border-white/15 px-3 py-2.5">{t("events.colTrack")}</th>
+                      <th className="px-3 py-2.5 text-right">{t("events.colConfidence")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -390,7 +413,7 @@ export function ExportPreviewModal({
                           {idx + 1}
                         </td>
                         <td className="border-r border-[var(--border-subtle)] px-3 py-2 font-medium whitespace-nowrap text-[var(--ink-primary)] tabular-nums">
-                          {formatLocalDateTime(evt.crossed_at)}
+                          {formatLocalDateTime(evt.crossed_at, locale)}
                         </td>
                         <td className="border-r border-[var(--border-subtle)] px-3 py-2 font-mono text-[11px] whitespace-nowrap text-[var(--ink-secondary)]">
                           {evt.camera_id}
@@ -399,7 +422,7 @@ export function ExportPreviewModal({
                           {siteNameByCode.get(evt.site_id) ?? evt.site_id}
                         </td>
                         <td className="border-r border-[var(--border-subtle)] px-3 py-2 whitespace-nowrap text-[var(--ink-primary)]">
-                          {formatVehicleType(evt.vehicle_type)}
+                          {formatVehicleType(evt.vehicle_type, locale)}
                         </td>
                         <td className="border-r border-[var(--border-subtle)] px-3 py-2 whitespace-nowrap">
                           <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
@@ -408,7 +431,7 @@ export function ExportPreviewModal({
                             ) : (
                               <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                             )}
-                            {evt.lane_label || evt.direction.toUpperCase()}
+                            {evt.lane_label || (evt.direction === "in" ? t("common.in") : t("common.out"))}
                           </Badge>
                         </td>
                         <td className="border-r border-[var(--border-subtle)] px-3 py-2 font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">

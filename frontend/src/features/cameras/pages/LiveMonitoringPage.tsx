@@ -20,10 +20,11 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthGate";
 import { PERMISSIONS } from "../../auth/authTypes";
 import { Badge } from "../../../components/ui/Badge";
-import { EmptyState, ErrorBanner } from "../../../components/ui/States";
+import { EmptyState, UnavailableState, useErrorToast } from "../../../components/ui/States";
 import { cn } from "../../../lib/cn";
 import { formatDirectionMode, formatNumber, formatVehicleType } from "../../../lib/format";
 import { resolveDirectionMode } from "../../../lib/geometry";
+import { useI18n, type Locale } from "../../../lib/i18n";
 import type { Camera } from "../../../types/domain";
 import { useDashboardSummary } from "../../dashboard/hooks/useDashboard";
 import { useCrossingEvents } from "../../events/hooks/useCrossingEvents";
@@ -47,12 +48,12 @@ const MATRIX_OPTIONS: Array<{ value: MatrixLayoutMode; label: string }> = [
   { value: "4x4", label: "4×4" },
 ];
 
-function formatLocalTimeOnly(isoUtc: string): string {
+function formatLocalTimeOnly(isoUtc: string, locale: Locale): string {
   const date = new Date(isoUtc);
   if (Number.isNaN(date.getTime())) {
     return isoUtc;
   }
-  return new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -96,9 +97,12 @@ function useFlashOnIncrease(value: number): boolean {
   return flashing;
 }
 
-function LiveMonitorSkeleton() {
+function LiveMonitorSkeleton({ locale }: { locale: Locale }) {
   return (
-    <div className="space-y-4" aria-label="Loading live monitor">
+    <div
+      className="space-y-4"
+      aria-label={locale === "id" ? "Memuat Live Monitor" : "Loading live monitor"}
+    >
       <div className="h-7 w-40 animate-pulse rounded-lg bg-[var(--surface-sand)]" />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="aspect-video w-full animate-pulse rounded-2xl bg-[var(--surface-sand)]" />
@@ -109,6 +113,9 @@ function LiveMonitorSkeleton() {
 }
 
 export function LiveMonitoringPage() {
+  const { locale, t } = useI18n();
+  const inUpper = locale === "id" ? "MASUK" : "IN";
+  const outUpper = locale === "id" ? "KELUAR" : "OUT";
   const { can } = useAuth();
   const canCalibrate = can(PERMISSIONS.CAMERAS_EDIT);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -322,14 +329,23 @@ export function LiveMonitoringPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isFullscreen, drawerCamera, handleExitFullscreen]);
 
+  useErrorToast(
+    camerasQuery.error,
+    locale === "id" ? "Gagal memuat daftar kamera" : "Unable to load cameras",
+  );
+  useErrorToast(
+    summaryQuery.error,
+    locale === "id" ? "Gagal memuat penghitung gerbang" : "Unable to load gate counter",
+  );
+
   if (camerasQuery.isLoading) {
-    return <LiveMonitorSkeleton />;
+    return <LiveMonitorSkeleton locale={locale} />;
   }
 
   if (camerasQuery.error) {
     return (
-      <ErrorBanner
-        message={camerasQuery.error.message}
+      <UnavailableState
+        title={locale === "id" ? "Daftar kamera belum tersedia" : "Camera list unavailable"}
         onRetry={() => void camerasQuery.refetch()}
       />
     );
@@ -338,8 +354,8 @@ export function LiveMonitoringPage() {
   if (!activeCamera) {
     return (
       <EmptyState
-        title="No cameras added yet"
-        description="Add a camera in Cameras to start live viewing."
+        title={t("cam.emptyTitle")}
+        description={t("live.noCamerasDesc")}
       />
     );
   }
@@ -352,27 +368,40 @@ export function LiveMonitoringPage() {
   const isBidirectional = inspectedDirectionMode === "both";
   const recentEvents = recentEventsQuery.data?.items ?? [];
 
+  const streamBadgeLabel =
+    streamState === "live"
+      ? t("shell.live").toUpperCase()
+      : streamState === "reconnecting"
+        ? t("status.reconnecting").toUpperCase()
+        : streamState === "connecting"
+          ? t("status.connecting").toUpperCase()
+          : streamState === "offline"
+            ? t("status.offline").toUpperCase()
+            : streamState.toUpperCase();
+
   const renderTelemetryPanelContent = () => (
     <>
       {/* Section 1: Direction-aware Gate Counters */}
       <div className="shrink-0 p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-[var(--ink-primary)]">Gate Counter</h2>
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">
+              {t("live.gateCounter")}
+            </h2>
             <span className="rounded-md bg-[var(--surface-sand)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
-              {formatDirectionMode(inspectedDirectionMode)}
+              {formatDirectionMode(inspectedDirectionMode, locale)}
             </span>
           </div>
           <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--emerald)]">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--emerald)]" aria-hidden="true" />
-            Live
+            {t("shell.live")}
           </span>
         </div>
 
         {summaryQuery.error ? (
           <div className="mt-3">
-            <ErrorBanner
-              message={summaryQuery.error.message}
+            <UnavailableState
+              title={locale === "id" ? "Data penghitung belum tersedia" : "Counter data unavailable"}
               onRetry={() => void summaryQuery.refetch()}
             />
           </div>
@@ -387,7 +416,7 @@ export function LiveMonitoringPage() {
                   )}
                 >
                   <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-secondary)]">
-                    <span>IN</span>
+                    <span>{inUpper}</span>
                     <ArrowDownLeft className="h-3.5 w-3.5 text-[var(--emerald)]" aria-hidden="true" />
                   </div>
                   <p className="mt-1 text-3xl font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
@@ -404,7 +433,7 @@ export function LiveMonitoringPage() {
                   )}
                 >
                   <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-secondary)]">
-                    <span>OUT</span>
+                    <span>{outUpper}</span>
                     <ArrowUpRight className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
                   </div>
                   <p className="mt-1 text-3xl font-bold tracking-tight text-[var(--gold)] tabular-nums">
@@ -416,7 +445,9 @@ export function LiveMonitoringPage() {
 
             {isBidirectional && (
               <div className="mt-2.5 flex items-center justify-between rounded-xl bg-[var(--navy)] px-3.5 py-2 text-white">
-                <span className="text-xs font-semibold text-[var(--gold)]">Net Inside</span>
+                <span className="text-xs font-semibold text-[var(--gold)]">
+                  {t("dash.netInside")}
+                </span>
                 <span className="text-sm font-bold text-white tabular-nums">
                   {formatNumber(netInside)}
                 </span>
@@ -428,17 +459,19 @@ export function LiveMonitoringPage() {
 
       {/* Section 2: Vehicle Type Breakdown */}
       <div className="shrink-0 p-4">
-        <h3 className="text-xs font-bold text-[var(--ink-secondary)]">By Vehicle</h3>
+        <h3 className="text-xs font-bold text-[var(--ink-secondary)]">
+          {t("live.vehicleBreakdown")}
+        </h3>
         <div className="mt-2 space-y-2">
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-[var(--ink-primary)]">
               <Car className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-              <span className="font-semibold">4-Wheeler</span>
+              <span className="font-semibold">{t("common.fourWheeler")}</span>
             </div>
             <div className="flex items-center gap-2 tabular-nums">
               {showIn && (
                 <span className="font-bold text-[var(--ink-primary)]">
-                  {formatNumber(r4.in)} IN
+                  {formatNumber(r4.in)} {inUpper}
                 </span>
               )}
               {isBidirectional && (
@@ -448,7 +481,7 @@ export function LiveMonitoringPage() {
               )}
               {showOut && (
                 <span className="font-bold text-[var(--gold)]">
-                  {formatNumber(r4.out)} OUT
+                  {formatNumber(r4.out)} {outUpper}
                 </span>
               )}
             </div>
@@ -457,12 +490,12 @@ export function LiveMonitoringPage() {
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-[var(--ink-primary)]">
               <Bike className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-              <span className="font-semibold">Motorcycle</span>
+              <span className="font-semibold">{t("common.motorcycle")}</span>
             </div>
             <div className="flex items-center gap-2 tabular-nums">
               {showIn && (
                 <span className="font-bold text-[var(--ink-primary)]">
-                  {formatNumber(moto.in)} IN
+                  {formatNumber(moto.in)} {inUpper}
                 </span>
               )}
               {isBidirectional && (
@@ -472,7 +505,7 @@ export function LiveMonitoringPage() {
               )}
               {showOut && (
                 <span className="font-bold text-[var(--gold)]">
-                  {formatNumber(moto.out)} OUT
+                  {formatNumber(moto.out)} {outUpper}
                 </span>
               )}
             </div>
@@ -483,12 +516,14 @@ export function LiveMonitoringPage() {
       {/* Section 3: Recent Crossings Feed */}
       <div className="flex min-h-0 flex-1 flex-col p-4">
         <div className="flex shrink-0 items-center justify-between">
-          <h3 className="text-xs font-bold text-[var(--ink-secondary)]">Recent Crossings</h3>
+          <h3 className="text-xs font-bold text-[var(--ink-secondary)]">
+            {t("live.recentCrossings")}
+          </h3>
           <Link
             to={`/events?camera_id=${encodeURIComponent(inspectedCameraId)}`}
             className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
           >
-            Full log
+            {t("live.fullLog")}
             <ArrowRight className="h-3 w-3" aria-hidden="true" />
           </Link>
         </div>
@@ -500,7 +535,7 @@ export function LiveMonitoringPage() {
           </div>
         ) : recentEvents.length === 0 ? (
           <p className="mt-2.5 rounded-xl bg-[var(--surface-input)] px-3 py-3 text-xs text-[var(--ink-secondary)]">
-            No recent crossings on this gate yet.
+            {t("live.noRecentCrossings")}
           </p>
         ) : (
           <ul className="mt-2.5 min-h-0 flex-1 divide-y divide-[var(--border-card)] overflow-y-auto pr-1">
@@ -511,10 +546,10 @@ export function LiveMonitoringPage() {
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
-                    {evt.direction.toUpperCase()}
+                    {evt.direction === "in" ? inUpper : outUpper}
                   </Badge>
                   <span className="truncate font-semibold text-[var(--ink-primary)]">
-                    {formatVehicleType(evt.vehicle_type)}
+                    {formatVehicleType(evt.vehicle_type, locale)}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--ink-muted)]">
                     #{evt.track_id}
@@ -525,7 +560,7 @@ export function LiveMonitoringPage() {
                     {Math.round(evt.confidence * 100)}%
                   </span>
                   <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                    {formatLocalTimeOnly(evt.crossed_at)}
+                    {formatLocalTimeOnly(evt.crossed_at, locale)}
                   </span>
                 </div>
               </li>
@@ -546,7 +581,7 @@ export function LiveMonitoringPage() {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
-            Live Monitor
+            {t("live.title")}
           </h1>
           <div className="flex items-center gap-1 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-0.5 text-[11px] font-semibold">
             <button
@@ -563,7 +598,7 @@ export function LiveMonitoringPage() {
                   : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
               )}
             >
-              All {fleetCounts.total}
+              {t("live.all")} {fleetCounts.total}
             </button>
             <button
               type="button"
@@ -579,7 +614,7 @@ export function LiveMonitoringPage() {
                   : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
               )}
             >
-              Online {fleetCounts.online}
+              {t("live.online")} {fleetCounts.online}
             </button>
             <button
               type="button"
@@ -595,14 +630,14 @@ export function LiveMonitoringPage() {
                   : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
               )}
             >
-              Issues {fleetCounts.issues}
+              {t("live.issues")} {fleetCounts.issues}
             </button>
           </div>
 
           {/* Standard CCTV Matrix Layout Switcher */}
           <div
             role="group"
-            aria-label="Camera wall layout"
+            aria-label={locale === "id" ? "Tata letak dinding kamera" : "Camera wall layout"}
             className="flex items-center gap-0.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-0.5 text-[11px] font-semibold"
           >
             {MATRIX_OPTIONS.map((opt) => (
@@ -621,7 +656,7 @@ export function LiveMonitoringPage() {
                     : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
                 )}
               >
-                {opt.label}
+                {opt.value === "auto" ? t("common.auto") : opt.label}
               </button>
             ))}
           </div>
@@ -636,10 +671,10 @@ export function LiveMonitoringPage() {
                 setListOffset(0);
                 setWallPage(0);
               }}
-              aria-label="Filter by location"
+              aria-label={locale === "id" ? "Filter berdasarkan lokasi" : "Filter by location"}
               className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
             >
-              <option value="">All Locations</option>
+              <option value="">{t("shell.allLocations")}</option>
               {sites.map((site) => (
                 <option key={site.id} value={site.code}>
                   {site.name}
@@ -662,8 +697,8 @@ export function LiveMonitoringPage() {
                     setListOffset(0);
                     setWallPage(0);
                   }}
-                  placeholder="Search camera / location..."
-                  aria-label="Search cameras"
+                  placeholder={t("live.searchPlaceholder")}
+                  aria-label={locale === "id" ? "Cari kamera" : "Search cameras"}
                   className="w-44 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--gold)] focus:outline-none"
                 />
               </div>
@@ -674,12 +709,12 @@ export function LiveMonitoringPage() {
                   setListOffset(0);
                   setWallPage(0);
                 }}
-                aria-label="Filter by gate type"
+                aria-label={locale === "id" ? "Filter berdasarkan jenis gerbang" : "Filter by gate type"}
                 className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
               >
-                <option value="all">All Gates</option>
-                <option value="motorcycle">Motorcycle</option>
-                <option value="four_wheeler">Four Wheeler</option>
+                <option value="all">{t("shell.allGates")}</option>
+                <option value="motorcycle">{t("common.motorcycle")}</option>
+                <option value="four_wheeler">{t("common.fourWheeler")}</option>
               </select>
             </>
           )}
@@ -696,12 +731,20 @@ export function LiveMonitoringPage() {
                 ) : (
                   <EyeOff className="h-3.5 w-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
                 )}
-                <span>{showWallLines ? "Line On" : "Line Off"}</span>
+                <span>{showWallLines ? t("live.lineOn") : t("live.lineOff")}</span>
               </button>
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
-                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                aria-label={
+                  isFullscreen
+                    ? locale === "id"
+                      ? "Keluar layar penuh"
+                      : "Exit fullscreen"
+                    : locale === "id"
+                      ? "Masuk layar penuh"
+                      : "Enter fullscreen"
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand-hover)]"
               >
                 {isFullscreen ? (
@@ -709,7 +752,7 @@ export function LiveMonitoringPage() {
                 ) : (
                   <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>{isFullscreen ? "Exit" : "Wall Fullscreen"}</span>
+                <span>{isFullscreen ? t("live.exitFullscreen") : t("live.wallFullscreen")}</span>
               </button>
             </>
           ) : canCalibrate ? (
@@ -718,7 +761,7 @@ export function LiveMonitoringPage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.97]"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-              Calibrate Lines
+              {t("live.calibrateLines")}
             </Link>
           ) : null}
         </div>
@@ -727,8 +770,8 @@ export function LiveMonitoringPage() {
       {isGridMode ? (
         filteredCameras.length === 0 ? (
           <EmptyState
-            title="No cameras match the active filter"
-            description="Reset the status, location, gate type, or search filter to see your camera wall."
+            title={t("live.noMatchTitle")}
+            description={t("live.noMatchDesc")}
           />
         ) : (
           <LiveCameraWall
@@ -755,7 +798,7 @@ export function LiveMonitoringPage() {
         {/* Left: Exact 16:9 Viewport + Centered Symmetric Camera Switcher */}
         <section
           className="flex min-h-0 min-w-0 flex-col gap-3"
-          aria-label="Live camera feed"
+          aria-label={locale === "id" ? "Tayangan langsung kamera" : "Live camera feed"}
         >
           <div
             ref={stageRef}
@@ -800,7 +843,7 @@ export function LiveMonitoringPage() {
                   )}
                   aria-hidden="true"
                 />
-                {streamState === "live" ? "LIVE" : streamState.toUpperCase()}
+                {streamBadgeLabel}
               </span>
               <span className="rounded-full bg-[#152850]/80 px-2.5 py-1 text-[11px] font-semibold text-white tabular-nums backdrop-blur-sm">
                 {activeCamera.effective_fps.toFixed(1)} FPS
@@ -818,8 +861,24 @@ export function LiveMonitoringPage() {
                   }))
                 }
                 aria-pressed={showOverlay}
-                aria-label={showOverlay ? "Hide counting lines" : "Show counting lines"}
-                title={showOverlay ? "Hide counting lines" : "Show counting lines"}
+                aria-label={
+                  showOverlay
+                    ? locale === "id"
+                      ? "Sembunyikan garis hitung"
+                      : "Hide counting lines"
+                    : locale === "id"
+                      ? "Tampilkan garis hitung"
+                      : "Show counting lines"
+                }
+                title={
+                  showOverlay
+                    ? locale === "id"
+                      ? "Sembunyikan garis hitung"
+                      : "Hide counting lines"
+                    : locale === "id"
+                      ? "Tampilkan garis hitung"
+                      : "Show counting lines"
+                }
                 className="flex h-8 w-8 items-center justify-center rounded-full text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-[transform,color,background-color] duration-150 hover:bg-black/30 hover:text-white active:scale-95"
               >
                 {showOverlay ? (
@@ -833,8 +892,8 @@ export function LiveMonitoringPage() {
                 type="button"
                 onClick={() => setReconnectNonce((n) => n + 1)}
                 disabled={!activeCamera.webrtc_url.trim()}
-                aria-label="Reconnect stream"
-                title="Reconnect stream"
+                aria-label={t("live.reconnect")}
+                title={t("live.reconnect")}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-[transform,color,background-color] duration-150 hover:bg-black/30 hover:text-white active:scale-95 disabled:opacity-35"
               >
                 <RefreshCw className="h-[18px] w-[18px]" aria-hidden="true" />
@@ -843,8 +902,24 @@ export function LiveMonitoringPage() {
               <button
                 type="button"
                 onClick={handleToggleFullscreen}
-                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-                title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                aria-label={
+                  isFullscreen
+                    ? locale === "id"
+                      ? "Keluar layar penuh"
+                      : "Exit fullscreen"
+                    : locale === "id"
+                      ? "Masuk layar penuh"
+                      : "Enter fullscreen"
+                }
+                title={
+                  isFullscreen
+                    ? locale === "id"
+                      ? "Keluar layar penuh"
+                      : "Exit fullscreen"
+                    : locale === "id"
+                      ? "Masuk layar penuh"
+                      : "Enter fullscreen"
+                }
                 className="flex h-8 w-8 items-center justify-center rounded-full text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)] transition-[transform,color,background-color] duration-150 hover:bg-black/30 hover:text-white active:scale-95"
               >
                 {isFullscreen ? (
@@ -861,8 +936,16 @@ export function LiveMonitoringPage() {
             <div className="flex w-full shrink-0 items-center justify-center gap-2 xl:mx-auto xl:max-w-[calc((100vh-220px)*16/9)]">
               <button
                 type="button"
-                aria-label="Previous cameras"
-                title={canPrevList ? "Show previous cameras" : "No previous cameras"}
+                aria-label={locale === "id" ? "Kamera sebelumnya" : "Previous cameras"}
+                title={
+                  canPrevList
+                    ? locale === "id"
+                      ? "Tampilkan kamera sebelumnya"
+                      : "Show previous cameras"
+                    : locale === "id"
+                      ? "Tidak ada kamera sebelumnya"
+                      : "No previous cameras"
+                }
                 disabled={!canPrevList}
                 onClick={() => setListOffset((prev) => Math.max(0, Math.min(prev, maxListOffset) - 1))}
                 className="flex h-11 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-[var(--shadow-card)] transition-colors hover:bg-[var(--surface-sand)] disabled:cursor-not-allowed disabled:opacity-35"
@@ -873,7 +956,7 @@ export function LiveMonitoringPage() {
               <div
                 className="flex min-w-0 flex-1 items-center justify-center gap-2"
                 role="tablist"
-                aria-label="Select active camera"
+                aria-label={locale === "id" ? "Pilih kamera aktif" : "Select active camera"}
               >
                 {visibleCameras.map((cam) => {
                   const isSelected = cam.camera_id === activeCamera.camera_id;
@@ -881,10 +964,10 @@ export function LiveMonitoringPage() {
                   const camMode = resolveDirectionMode(cam.counting_zone);
                   const countSummary =
                     camMode === "in"
-                      ? `IN ${formatNumber(counts.in)}`
+                      ? `${inUpper} ${formatNumber(counts.in)}`
                       : camMode === "out"
-                        ? `OUT ${formatNumber(counts.out)}`
-                        : `IN ${formatNumber(counts.in)} · OUT ${formatNumber(counts.out)}`;
+                        ? `${outUpper} ${formatNumber(counts.out)}`
+                        : `${inUpper} ${formatNumber(counts.in)} · ${outUpper} ${formatNumber(counts.out)}`;
                   return (
                     <button
                       key={cam.id}
@@ -938,8 +1021,16 @@ export function LiveMonitoringPage() {
 
               <button
                 type="button"
-                aria-label="Next cameras"
-                title={canNextList ? "Show next cameras" : "No more cameras"}
+                aria-label={locale === "id" ? "Kamera berikutnya" : "Next cameras"}
+                title={
+                  canNextList
+                    ? locale === "id"
+                      ? "Tampilkan kamera berikutnya"
+                      : "Show next cameras"
+                    : locale === "id"
+                      ? "Tidak ada kamera lagi"
+                      : "No more cameras"
+                }
                 disabled={!canNextList}
                 onClick={() =>
                   setListOffset((prev) => Math.min(maxListOffset, Math.min(prev, maxListOffset) + 1))
@@ -954,7 +1045,7 @@ export function LiveMonitoringPage() {
 
         {/* Right: Gate Counter & Recent Crossings Panel (locked height on desktop) */}
         <aside
-          aria-label="Live gate counter panel"
+          aria-label={locale === "id" ? "Panel penghitung gerbang langsung" : "Live gate counter panel"}
           className="flex min-h-0 flex-col divide-y divide-[var(--border-card)] overflow-hidden rounded-2xl border border-[var(--border-card)] bg-[var(--surface-card)] shadow-[var(--shadow-card)]"
         >
           {renderTelemetryPanelContent()}
@@ -973,7 +1064,11 @@ export function LiveMonitoringPage() {
           <aside
             role="dialog"
             aria-modal="false"
-            aria-label={`${drawerCamera.name} realtime details`}
+            aria-label={
+              locale === "id"
+                ? `Detail realtime ${drawerCamera.name}`
+                : `${drawerCamera.name} realtime details`
+            }
             data-testid="wall-camera-drawer"
             className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[380px] flex-col border-l border-[var(--border-card)] bg-[var(--surface-card)] shadow-[-12px_0_32px_-8px_rgba(11,19,36,0.35)] transition-transform duration-200 ease-[var(--ease-out-expo)]"
           >
@@ -1002,7 +1097,8 @@ export function LiveMonitoringPage() {
               <button
                 type="button"
                 onClick={() => setDrawerCameraId(null)}
-                aria-label="Close camera details"
+                aria-label={t("common.close")}
+                title={t("common.close")}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -1020,7 +1116,7 @@ export function LiveMonitoringPage() {
                 className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--navy)] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[var(--navy-hover)]"
               >
                 <Maximize2 className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                Open 1×1 Focus
+                {locale === "id" ? "Buka Fokus 1×1" : "Open 1×1 Focus"}
               </button>
               {canCalibrate && (
                 <Link
@@ -1028,7 +1124,7 @@ export function LiveMonitoringPage() {
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3 py-2 text-xs font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand-hover)]"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-                  Calibrate
+                  {t("cam.calibrate")}
                 </Link>
               )}
             </div>

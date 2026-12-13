@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Toaster, toast } from "../../../components/ui/Toast";
 import { camerasApi } from "../../cameras/api/camerasApi";
 import { sitesApi } from "../../sites/api/sitesApi";
 import { dashboardApi } from "../api/dashboardApi";
@@ -14,6 +15,7 @@ function renderDashboard() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
+        <Toaster />
         <DashboardPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -22,6 +24,7 @@ function renderDashboard() {
 
 describe("DashboardPage", () => {
   afterEach(() => {
+    toast.clear();
     vi.restoreAllMocks();
   });
 
@@ -127,7 +130,7 @@ describe("DashboardPage", () => {
     expect(screen.getByRole("button", { name: "Monitor Gate Camera 7" })).toBeInTheDocument();
   });
 
-  it("renders error banner when summary API fails", async () => {
+  it("shows a clean toast notification instead of an inline banner when summary API fails", async () => {
     vi.spyOn(sitesApi, "list").mockResolvedValue({
       items: [],
       meta: { current_page: 1, per_page: 50, total_items: 0, total_pages: 0 },
@@ -141,6 +144,9 @@ describe("DashboardPage", () => {
 
     renderDashboard();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Backend unreachable");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Traffic overview unavailable");
+    expect(alert).not.toHaveTextContent(/backend/i);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 });

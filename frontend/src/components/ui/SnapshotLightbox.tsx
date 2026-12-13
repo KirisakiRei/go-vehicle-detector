@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect } from "react";
+import { useI18n } from "../../lib/i18n";
 import { Badge } from "./Badge";
 
 export interface LightboxItem {
@@ -28,6 +29,7 @@ export function SnapshotLightbox({
   onClose,
   onNavigate,
 }: SnapshotLightboxProps) {
+  const { t } = useI18n();
   const isOpen = activeIndex !== null && activeIndex >= 0 && activeIndex < items.length;
   const active = isOpen ? items[activeIndex] : null;
 
@@ -83,7 +85,8 @@ export function SnapshotLightbox({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close snapshot preview"
+              aria-label={t("common.close")}
+              title={t("common.close")}
               className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-sand)] hover:text-[var(--ink-primary)]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -101,7 +104,8 @@ export function SnapshotLightbox({
             <button
               type="button"
               onClick={() => onNavigate(activeIndex - 1)}
-              aria-label="Previous snapshot"
+              aria-label={t("common.previous")}
+              title={t("common.previous")}
               className="absolute left-3 flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/75 text-white transition-[transform,background-color] duration-150 hover:bg-slate-950 active:scale-95"
             >
               <ChevronLeft className="h-5 w-5" aria-hidden="true" />
@@ -111,7 +115,8 @@ export function SnapshotLightbox({
             <button
               type="button"
               onClick={() => onNavigate(activeIndex + 1)}
-              aria-label="Next snapshot"
+              aria-label={t("common.next")}
+              title={t("common.next")}
               className="absolute right-3 flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/75 text-white transition-[transform,background-color] duration-150 hover:bg-slate-950 active:scale-95"
             >
               <ChevronRight className="h-5 w-5" aria-hidden="true" />

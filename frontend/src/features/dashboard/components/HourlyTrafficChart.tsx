@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { Card } from "../../../components/ui/Card";
 import { formatLocalHour, formatNumber } from "../../../lib/format";
+import { useI18n } from "../../../lib/i18n";
 import type { HourlyTrafficBucket } from "../../../types/domain";
 
 interface HourlyTrafficChartProps {
@@ -123,6 +124,9 @@ export function HourlyTrafficChart({
   className,
   compact = false,
 }: HourlyTrafficChartProps) {
+  const { locale, t } = useI18n();
+  const inLabel = locale === "id" ? "MASUK" : "IN";
+  const outLabel = locale === "id" ? "KELUAR" : "OUT";
   const uid = useId().replace(/:/g, "");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
@@ -180,7 +184,7 @@ export function HourlyTrafficChart({
     return (
       <Card className={className ? `${padClass} ${className}` : padClass}>
         <h2 className="text-base font-bold tracking-tight text-[var(--ink-primary)]">
-          Hourly Traffic
+          {t("dash.hourlyTraffic")}
         </h2>
         <p
           className={
@@ -189,7 +193,7 @@ export function HourlyTrafficChart({
               : "mt-10 text-center text-xs text-[var(--ink-secondary)]"
           }
         >
-          No traffic recorded for this filter yet.
+          {t("dash.hourlyEmpty")}
         </p>
       </Card>
     );
@@ -212,22 +216,20 @@ export function HourlyTrafficChart({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold tracking-tight text-[var(--ink-primary)]">
-            Hourly Traffic
+            {t("dash.hourlyTraffic")}
           </h2>
           {!compact && (
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Hourly entries and exits in local time
-            </p>
+            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">{t("dash.hourlySubtitle")}</p>
           )}
         </div>
         <div className="flex items-center gap-4 text-xs font-semibold text-[var(--ink-secondary)]">
           <span className="inline-flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-[var(--ink-primary)]" aria-hidden="true" />
-            IN
+            {inLabel}
           </span>
           <span className="inline-flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-[var(--gold)]" aria-hidden="true" />
-            OUT
+            {outLabel}
           </span>
         </div>
       </div>
@@ -240,7 +242,11 @@ export function HourlyTrafficChart({
           viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
           className={compact ? "h-[146px] w-full overflow-visible" : "h-52 w-full overflow-visible sm:h-60"}
           role="img"
-          aria-label="Hourly vehicle inflow and outflow curved line chart"
+          aria-label={
+            locale === "id"
+              ? "Grafik garis arus masuk dan keluar kendaraan per jam"
+              : "Hourly vehicle inflow and outflow curved line chart"
+          }
         >
           <defs>
             <linearGradient id={`in-area-${uid}`} x1="0" y1="0" x2="0" y2="1">
@@ -388,7 +394,11 @@ export function HourlyTrafficChart({
                 onMouseEnter={() => setActiveIndex(idx)}
                 onFocus={() => setActiveIndex(idx)}
                 tabIndex={0}
-                aria-label={`${formatLocalHour(bucket.hour)}: ${formatNumber(bucket.count_in)} in, ${formatNumber(bucket.count_out)} out`}
+                aria-label={
+                  locale === "id"
+                    ? `${formatLocalHour(bucket.hour)}: ${formatNumber(bucket.count_in)} masuk, ${formatNumber(bucket.count_out)} keluar`
+                    : `${formatLocalHour(bucket.hour)}: ${formatNumber(bucket.count_in)} in, ${formatNumber(bucket.count_out)} out`
+                }
               />
             );
           })}
@@ -410,10 +420,10 @@ export function HourlyTrafficChart({
                 {formatLocalHour(activeBucket.hour)}
               </span>
               <span className="font-semibold text-[var(--ink-primary)]">
-                IN {formatNumber(activeBucket.count_in)}
+                {inLabel} {formatNumber(activeBucket.count_in)}
               </span>
               <span className="font-semibold text-[var(--gold)]">
-                OUT {formatNumber(activeBucket.count_out)}
+                {outLabel} {formatNumber(activeBucket.count_out)}
               </span>
             </div>
           )}

@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 import { cn } from "../../../lib/cn";
 import { formatNumber } from "../../../lib/format";
 import { resolveDirectionMode } from "../../../lib/geometry";
+import { useI18n } from "../../../lib/i18n";
 import type { Camera } from "../../../types/domain";
 import { LiveStreamPlayer } from "./LiveStreamPlayer";
 import { ZoneOverlaySvg } from "./ZoneOverlaySvg";
@@ -115,6 +116,7 @@ function WallCameraTile({
   onSelectCamera,
   onFocusCamera,
 }: WallTileProps) {
+  const { locale, t } = useI18n();
   const flashIn = useFlashOnIncrease(countIn);
   const flashOut = useFlashOnIncrease(countOut);
   const isFlashing = flashIn || flashOut;
@@ -129,7 +131,7 @@ function WallCameraTile({
       role="button"
       tabIndex={0}
       aria-pressed={isSelected}
-      aria-label={`Inspect ${camera.name}`}
+      aria-label={locale === "id" ? `Periksa ${camera.name}` : `Inspect ${camera.name}`}
       data-testid={`wall-camera-tile-${camera.camera_id}`}
       onClick={() => onSelectCamera(camera.camera_id)}
       onDoubleClick={() => onFocusCamera(camera.camera_id)}
@@ -213,14 +215,14 @@ function WallCameraTile({
       >
         {showIn && (
           <span className="flex items-center gap-1">
-            <span className="text-emerald-300">IN</span>
+            <span className="text-emerald-300">{locale === "id" ? "MASUK" : "IN"}</span>
             <span>{formatNumber(countIn)}</span>
           </span>
         )}
         {showIn && showOut && <span className="text-white/30">·</span>}
         {showOut && (
           <span className="flex items-center gap-1">
-            <span className="text-amber-300">OUT</span>
+            <span className="text-amber-300">{locale === "id" ? "KELUAR" : "OUT"}</span>
             <span>{formatNumber(countOut)}</span>
           </span>
         )}
@@ -231,12 +233,12 @@ function WallCameraTile({
         <Link
           to={`/cameras/${encodeURIComponent(camera.camera_id)}/calibrate`}
           onClick={(e) => e.stopPropagation()}
-          title="Calibrate counting line"
-          aria-label={`Calibrate ${camera.name}`}
+          title={t("live.calibrateLines")}
+          aria-label={locale === "id" ? `Kalibrasi ${camera.name}` : `Calibrate ${camera.name}`}
           className="inline-flex items-center gap-1 rounded-lg bg-black/70 px-2 py-1 text-[11px] font-semibold text-slate-200 backdrop-blur-sm transition hover:bg-black/90 hover:text-white"
         >
           <SlidersHorizontal className="h-3 w-3 text-[var(--gold)]" aria-hidden="true" />
-          {!dense && <span>Calibrate</span>}
+          {!dense && <span>{t("cam.calibrate")}</span>}
         </Link>
         <button
           type="button"
@@ -244,12 +246,12 @@ function WallCameraTile({
             e.stopPropagation();
             onFocusCamera(camera.camera_id);
           }}
-          title={`Focus ${camera.name}`}
-          aria-label={`Focus ${camera.name}`}
+          title={locale === "id" ? `Fokus ${camera.name}` : `Focus ${camera.name}`}
+          aria-label={locale === "id" ? `Fokus ${camera.name}` : `Focus ${camera.name}`}
           className="inline-flex items-center gap-1 rounded-lg bg-[var(--navy)]/90 px-2 py-1 text-[11px] font-semibold text-white backdrop-blur-sm transition hover:bg-[var(--navy)]"
         >
           <Maximize2 className="h-3 w-3" aria-hidden="true" />
-          {!dense && <span>Focus</span>}
+          {!dense && <span>{locale === "id" ? "Fokus" : "Focus"}</span>}
         </button>
       </div>
     </div>
@@ -257,6 +259,7 @@ function WallCameraTile({
 }
 
 function EmptyChannelPlaceholder({ channelNumber, dense }: { channelNumber: number; dense: boolean }) {
+  const { locale, t } = useI18n();
   const chLabel = `CH ${String(channelNumber).padStart(2, "0")}`;
   return (
     <div
@@ -268,14 +271,14 @@ function EmptyChannelPlaceholder({ channelNumber, dense }: { channelNumber: numb
       </span>
       <VideoOff className={dense ? "h-4 w-4 text-slate-700" : "h-5 w-5 text-slate-700"} aria-hidden="true" />
       <span className={dense ? "text-[10px] font-medium text-slate-500" : "text-xs font-medium text-slate-500"}>
-        Empty Slot
+        {locale === "id" ? "Slot Kosong" : "Empty Slot"}
       </span>
       <Link
         to="/cameras"
         className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-0.5 text-[10px] font-semibold text-slate-400 opacity-0 transition hover:border-slate-600 hover:text-white group-hover:opacity-100 focus:opacity-100"
       >
         <Plus className="h-3 w-3" aria-hidden="true" />
-        Add Camera
+        {t("cam.addCamera")}
       </Link>
     </div>
   );
@@ -308,6 +311,7 @@ export function LiveCameraWall({
   onSelectCamera,
   onFocusCamera,
 }: LiveCameraWallProps) {
+  const { locale, t } = useI18n();
   const spec = resolveGridSpec(layoutMode, cameras.length);
   const totalPages = Math.max(1, Math.ceil(cameras.length / spec.slots));
   const safePage = Math.min(Math.max(0, page), totalPages - 1);
@@ -360,31 +364,35 @@ export function LiveCameraWall({
       {totalPages > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-3 py-2 text-xs">
           <span className="font-medium text-[var(--ink-secondary)]">
-            Showing CH {String(rangeStart).padStart(2, "0")}–{String(rangeEnd).padStart(2, "0")} of{" "}
-            {cameras.length} cameras
+            {t("wall.showingChannels", {
+              start: String(rangeStart).padStart(2, "0"),
+              end: String(rangeEnd).padStart(2, "0"),
+              total: cameras.length,
+            })}{" "}
+            {cameras.length === 1 ? t("common.camera") : t("common.cameras")}
           </span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => onPageChange(Math.max(0, safePage - 1))}
               disabled={safePage === 0}
-              aria-label="Previous wall page"
+              aria-label={locale === "id" ? "Halaman wall sebelumnya" : "Previous wall page"}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-card)] px-2.5 py-1 font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand)] disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Prev
+              {t("common.prev")}
             </button>
             <span className="px-2 font-mono font-semibold text-[var(--ink-primary)]">
-              Page {safePage + 1} / {totalPages}
+              {t("common.pageOf", { page: safePage + 1, total: totalPages })}
             </span>
             <button
               type="button"
               onClick={() => onPageChange(Math.min(totalPages - 1, safePage + 1))}
               disabled={safePage >= totalPages - 1}
-              aria-label="Next wall page"
+              aria-label={locale === "id" ? "Halaman wall berikutnya" : "Next wall page"}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-card)] px-2.5 py-1 font-semibold text-[var(--ink-primary)] transition hover:bg-[var(--surface-sand)] disabled:opacity-40"
             >
-              Next
+              {t("common.next")}
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
