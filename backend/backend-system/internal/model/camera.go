@@ -14,6 +14,7 @@ type Camera struct {
 	Site                Site              `gorm:"foreignKey:SiteID"`
 	Name                string            `gorm:"type:varchar(120);not null"`
 	GateType            string            `gorm:"type:varchar(32);not null"`
+	AssignedWorker      string            `gorm:"column:assigned_worker;type:varchar(64);index;not null;default:''"`
 	SourceRTSPURL       string            `gorm:"column:source_rtsp_url;type:text;not null;default:''"`
 	RTSPURL             string            `gorm:"column:rtsp_url;type:text;not null;default:''"`
 	WebRTCURL           string            `gorm:"column:webrtc_url;type:text;not null;default:''"`

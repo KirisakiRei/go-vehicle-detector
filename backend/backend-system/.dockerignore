@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+bin/
+uploads/
+coverage*
+*.log
+*.exe
+*.out
+AGENTS.md
+SKILLS.md

@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Native 24/7 vehicle detection and virtual line counting worker"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "av>=13.0.0",
     "httpx>=0.28.0",
     "numpy>=1.26.4,<3.0",
     "opencv-python-headless>=4.10.0",
@@ -54,6 +55,7 @@ mypy_path = "src"
 
 [[tool.mypy.overrides]]
 module = [
+    "av.*",
     "cv2.*",
     "scipy.*",
     "ultralytics.*",

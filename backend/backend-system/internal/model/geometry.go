@@ -41,11 +41,20 @@ func (p *NormalizedPolygon) Scan(value any) error {
 	return nil
 }
 
+type CountingBranch struct {
+	ID    string            `json:"id"`
+	Label string            `json:"label"`
+	Color string            `json:"color,omitempty"`
+	Line  []NormalizedPoint `json:"line"`
+}
+
 type CountingZone struct {
-	EntryLine     []NormalizedPoint `json:"entry_line"`
-	ExitLine      []NormalizedPoint `json:"exit_line"`
-	InDirection   string            `json:"in_direction"`
-	DirectionMode string            `json:"direction_mode,omitempty"`
+	EntryLine        []NormalizedPoint `json:"entry_line"`
+	ExitLine         []NormalizedPoint `json:"exit_line"`
+	InDirection      string            `json:"in_direction"`
+	DirectionMode    string            `json:"direction_mode,omitempty"`
+	ShowLinesOverlay *bool             `json:"show_lines_overlay,omitempty"`
+	Branches         []CountingBranch  `json:"branches,omitempty"`
 }
 
 // EffectiveDirectionMode normalizes legacy counting zones without an explicit direction_mode.
@@ -56,6 +65,14 @@ func (z CountingZone) EffectiveDirectionMode() string {
 	default:
 		return "both"
 	}
+}
+
+// EffectiveShowLinesOverlay defaults to true for legacy zones without an explicit toggle value.
+func (z CountingZone) EffectiveShowLinesOverlay() bool {
+	if z.ShowLinesOverlay == nil {
+		return true
+	}
+	return *z.ShowLinesOverlay
 }
 
 func (z CountingZone) Value() (driver.Value, error) {

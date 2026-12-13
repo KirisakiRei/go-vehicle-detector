@@ -6,10 +6,12 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { appendAuthTokenToUrl, getApiBaseUrl } from "../../../api/client";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { DateRangePicker } from "../../../components/ui/DateRangePicker";
+import { SnapshotLightbox, type LightboxItem } from "../../../components/ui/SnapshotLightbox";
 import { EmptyState, ErrorBanner, LoadingState } from "../../../components/ui/States";
 import { formatLocalDateTime, formatNumber, formatVehicleType } from "../../../lib/format";
 import type { Direction, VehicleType } from "../../../types/domain";
@@ -89,6 +91,7 @@ export function EventsPage() {
   const [openMenu, setOpenMenu] = useState<ExportFormat | null>(null);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const exportActionsRef = useRef<HTMLDivElement | null>(null);
 
   const sitesQuery = useSites();
@@ -105,6 +108,28 @@ export function EventsPage() {
     from: fromIso,
     to: toIso,
   });
+
+  const snapshotBase = `${getApiBaseUrl()}/api/v1/snapshots`;
+  const lightboxItems: LightboxItem[] = useMemo(() => {
+    const items = data?.items ?? [];
+    return items
+      .filter((evt) => Boolean(evt.snapshot_path))
+      .map((evt) => ({
+        id: evt.event_id,
+        imageUrl: appendAuthTokenToUrl(
+          `${snapshotBase}/${evt.snapshot_path!.replace(/^\/+/, "")}`,
+        ),
+        title: `${formatVehicleType(evt.vehicle_type)} · Track #${evt.track_id}`,
+        subtitle: formatLocalDateTime(evt.crossed_at),
+        badgeLabel: evt.lane_label || evt.direction.toUpperCase(),
+        badgeTone: evt.direction === "in" ? "emerald" : "gold",
+        meta: [
+          `Camera: ${evt.camera_id}`,
+          `Site: ${evt.site_id}`,
+          `Confidence: ${(evt.confidence * 100).toFixed(1)}%`,
+        ],
+      }));
+  }, [data?.items, snapshotBase]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -418,6 +443,7 @@ export function EventsPage() {
             <table className="min-w-full divide-y divide-[var(--border-card)] text-left text-sm">
               <thead className="bg-[var(--surface-input)] text-[11px] font-bold tracking-wider text-[var(--ink-muted)] uppercase">
                 <tr>
+                  <th className="px-5 py-3.5">Snapshot</th>
                   <th className="px-5 py-3.5">Time</th>
                   <th className="px-5 py-3.5">Camera</th>
                   <th className="px-5 py-3.5">Site</th>
@@ -428,41 +454,73 @@ export function EventsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] bg-[var(--surface-card)]">
-                {data.items.map((evt) => (
-                  <tr
-                    key={evt.event_id}
-                    className="transition-colors hover:bg-[var(--surface-input)]"
-                  >
-                    <td className="px-5 py-3 text-xs font-medium text-[var(--ink-primary)] tabular-nums">
-                      {formatLocalDateTime(evt.crossed_at)}
-                    </td>
-                    <td className="px-5 py-3 font-mono text-xs font-semibold text-[var(--ink-primary)]">
-                      {evt.camera_id}
-                    </td>
-                    <td className="px-5 py-3 text-xs text-[var(--ink-secondary)]">
-                      {evt.site_id}
-                    </td>
-                    <td className="px-5 py-3 text-xs font-semibold text-[var(--ink-primary)]">
-                      {formatVehicleType(evt.vehicle_type)}
-                    </td>
-                    <td className="px-5 py-3">
-                      <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
-                        {evt.direction === "in" ? (
-                          <ArrowDownLeft className="h-3 w-3" aria-hidden="true" />
+                {data.items.map((evt) => {
+                  const thumbUrl = evt.snapshot_path
+                    ? appendAuthTokenToUrl(
+                        `${snapshotBase}/${evt.snapshot_path.replace(/^\/+/, "")}`,
+                      )
+                    : null;
+                  return (
+                    <tr
+                      key={evt.event_id}
+                      className="transition-colors hover:bg-[var(--surface-input)]"
+                    >
+                      <td className="px-5 py-2.5">
+                        {thumbUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const idx = lightboxItems.findIndex((i) => i.id === evt.event_id);
+                              if (idx >= 0) setLightboxIndex(idx);
+                            }}
+                            className="block h-10 w-10 overflow-hidden rounded-lg border border-[var(--border-card)] bg-[#0b1324] transition-transform hover:scale-105"
+                            title="View vehicle snapshot"
+                          >
+                            <img
+                              src={thumbUrl}
+                              alt={`Track ${evt.track_id}`}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
                         ) : (
-                          <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                          <span className="text-xs text-[var(--ink-muted)]">—</span>
                         )}
-                        {evt.direction.toUpperCase()}
-                      </Badge>
-                    </td>
-                    <td className="px-5 py-3 font-mono text-xs text-[var(--ink-secondary)] tabular-nums">
-                      #{evt.track_id}
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-[var(--ink-primary)] tabular-nums">
-                      {(evt.confidence * 100).toFixed(1)}%
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-5 py-3 text-xs font-medium text-[var(--ink-primary)] tabular-nums">
+                        {formatLocalDateTime(evt.crossed_at)}
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs font-semibold text-[var(--ink-primary)]">
+                        {evt.camera_id}
+                      </td>
+                      <td className="px-5 py-3 text-xs text-[var(--ink-secondary)]">
+                        {evt.site_id}
+                      </td>
+                      <td className="px-5 py-3 text-xs font-semibold text-[var(--ink-primary)]">
+                        {formatVehicleType(evt.vehicle_type)}
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone={evt.direction === "in" ? "emerald" : "gold"}>
+                            {evt.direction === "in" ? (
+                              <ArrowDownLeft className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {evt.direction.toUpperCase()}
+                          </Badge>
+                          {evt.lane_label && <Badge tone="navy">{evt.lane_label}</Badge>}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs text-[var(--ink-secondary)] tabular-nums">
+                        #{evt.track_id}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-[var(--ink-primary)] tabular-nums">
+                        {(evt.confidence * 100).toFixed(1)}%
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -508,6 +566,13 @@ export function EventsPage() {
           </div>
         </Card>
       )}
+
+      <SnapshotLightbox
+        items={lightboxItems}
+        activeIndex={lightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+        onNavigate={setLightboxIndex}
+      />
     </div>
   );
 }

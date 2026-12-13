@@ -11,13 +11,19 @@ import { Link } from "react-router-dom";
 import { Card } from "../../../components/ui/Card";
 import { cn } from "../../../lib/cn";
 import { formatLocalHour, formatNumber } from "../../../lib/format";
-import type { CameraTrafficBreakdown, HourlyTrafficBucket } from "../../../types/domain";
+import type {
+  CameraTrafficBreakdown,
+  CountingZone,
+  HourlyTrafficBucket,
+} from "../../../types/domain";
 import { LiveStreamPlayer, type StreamState } from "../../cameras/components/LiveStreamPlayer";
+import { ZoneOverlaySvg } from "../../cameras/components/ZoneOverlaySvg";
 import { useDashboardHourly, useDashboardSummary } from "../hooks/useDashboard";
 import { buildMonotoneCurvePath } from "./HourlyTrafficChart";
 
 export interface MonitorRailCamera extends CameraTrafficBreakdown {
   webrtc_url: string;
+  counting_zone?: CountingZone;
 }
 
 interface LiveMonitorRailProps {
@@ -558,7 +564,7 @@ export function LiveMonitorRail({
       <div className="group relative aspect-video w-full overflow-hidden bg-slate-950">
         <div
           key={activeCamera.camera_id}
-          className={cn("h-full w-full", prevTracker.switched && "animate-carousel-stage")}
+          className={cn("relative h-full w-full", prevTracker.switched && "animate-carousel-stage")}
         >
           <LiveStreamPlayer
             webrtcUrl={activeCamera.webrtc_url}
@@ -566,6 +572,10 @@ export function LiveMonitorRail({
             onStateChange={setStreamState}
             className="h-full w-full"
           />
+          {activeCamera.counting_zone &&
+            (activeCamera.counting_zone.show_lines_overlay ?? true) && (
+              <ZoneOverlaySvg countingZone={activeCamera.counting_zone} compact />
+            )}
         </div>
 
         {/* Smoothly fading status overlay when video frame is not live */}

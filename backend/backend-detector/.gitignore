@@ -12,7 +12,11 @@ models/*.pt
 models/*.engine
 models/*.onnx
 data/
+datasets/
+runs/
+tmp_inspect/
 *.mp4
 *.avi
 *.sqlite
 *.db
+*.log

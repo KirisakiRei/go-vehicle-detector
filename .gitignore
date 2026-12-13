@@ -16,14 +16,16 @@ PRODUCT.md
 .env
 .env.*
 !.env.example
+!.env.prod.example
 *.local.yml
 *.local.yaml
 *.vigi_live.yaml
+mediamtx/mediamtx.prod.yml
 *.crt
 *.key
 *.pem
 
-# Logs, runtime binaries, AI weights, media samples, and local databases
+# Logs, runtime binaries, AI weights, media samples, training data, and local databases
 *.log
 *.exe
 *.out
@@ -35,8 +37,15 @@ PRODUCT.md
 *.mkv
 *.sqlite
 *.db
+raw-footage/
 test-videos/
+runtime-data/
+datasets/
+runs/
+tmp_inspect/
 mediamtx/mediamtx.exe
+start-demo.bat
+stop-demo.bat
 
 # Dependencies, virtualenvs, and build caches
 node_modules/

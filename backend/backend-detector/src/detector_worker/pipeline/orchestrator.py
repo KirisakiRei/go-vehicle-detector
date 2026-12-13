@@ -7,8 +7,9 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 from detector_worker.capture.rtsp_reader import RtspFrameReader
@@ -16,9 +17,10 @@ from detector_worker.config.camera_schema import CameraConfig
 from detector_worker.counter.line_counter import DoubleLineCounter
 from detector_worker.counter.tracker import ByteTracker
 from detector_worker.domain.types import CameraStatus, FramePacket
-from detector_worker.inference.roi_filter import filter_detections_by_roi
+from detector_worker.observability.gpu_metrics import collect_gpu_metrics
 from detector_worker.pipeline.video_runner import BatchDetector
 from detector_worker.sink.base import EventSink
+from detector_worker.sink.snapshot_writer import save_vehicle_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,7 @@ class ControlPlaneClient(Protocol):
 
 
 ReaderFactory = Callable[[CameraConfig], LiveFrameReader]
+CameraFilter = Callable[[CameraConfig], bool]
 
 
 def _default_reader_factory(config: CameraConfig) -> LiveFrameReader:
@@ -95,7 +98,12 @@ class MultiCameraOrchestrator:
         heartbeat_interval_seconds: float = 30.0,
         metrics_log_interval_seconds: float = 60.0,
         auto_discover: bool = False,
+        snapshots_dir: Path | None = None,
+        max_batch_size: int = 8,
+        camera_filter: CameraFilter | None = None,
     ) -> None:
+        if max_batch_size < 1:
+            raise ValueError("max_batch_size must be at least 1")
         self._worker_id = worker_id
         self._detector = detector
         self._event_sink = event_sink
@@ -104,6 +112,11 @@ class MultiCameraOrchestrator:
         self._heartbeat_interval = heartbeat_interval_seconds
         self._metrics_interval = metrics_log_interval_seconds
         self._auto_discover = auto_discover
+        self._snapshots_dir = snapshots_dir
+        self._max_batch_size = max_batch_size
+        self._camera_filter = camera_filter
+        self._last_batch_inference_ms: float = 0.0
+        self._last_ready_count: int = 0
 
         self._stop_event = threading.Event()
         self._reload_queue: queue.Queue[CameraConfig] = queue.Queue()
@@ -114,6 +127,8 @@ class MultiCameraOrchestrator:
 
         self._runtimes: dict[str, _CameraRuntime] = {}
         for cfg in camera_configs:
+            if self._camera_filter is not None and not self._camera_filter(cfg):
+                continue
             self._runtimes[cfg.camera_id] = self._build_runtime(cfg)
 
     def _build_runtime(self, cfg: CameraConfig) -> _CameraRuntime:
@@ -184,30 +199,50 @@ class MultiCameraOrchestrator:
         if not ready:
             return 0
 
-        batch_detections = self._detector.predict_batch(
-            frames=[packet.frame for _, packet in ready],
-            gate_types=[rt.config.gate_type for rt, _ in ready],
-            confidence_thresholds=[rt.config.confidence_threshold for rt, _ in ready],
-        )
+        self._last_ready_count = len(ready)
+        infer_started = time.monotonic()
+        batch_detections: list[list[Any]] = []
+        # Split large camera bursts into bounded GPU chunks to prevent CUDA OOM at 16-32 cameras.
+        for start in range(0, len(ready), self._max_batch_size):
+            chunk = ready[start : start + self._max_batch_size]
+            batch_detections.extend(
+                self._detector.predict_batch(
+                    frames=[packet.frame for _, packet in chunk],
+                    gate_types=[rt.config.gate_type for rt, _ in chunk],
+                    confidence_thresholds=[rt.config.confidence_threshold for rt, _ in chunk],
+                )
+            )
+        self._last_batch_inference_ms = (time.monotonic() - infer_started) * 1000.0
 
         for (runtime, packet), detections in zip(ready, batch_detections, strict=True):
             frame_height, frame_width = packet.frame.shape[:2]
-            roi_detections = filter_detections_by_roi(
-                detections=detections,
-                roi_polygon=runtime.config.roi_points(),
-                frame_width=frame_width,
-                frame_height=frame_height,
-            )
-            tracked = runtime.tracker.update(roi_detections, frame_width, frame_height)
+            tracked = runtime.tracker.update(detections, frame_width, frame_height)
             events = runtime.counter.update(
                 tracked_objects=tracked,
                 now_monotonic=packet.timestamp_monotonic,
                 captured_at_utc=packet.captured_at_utc,
             )
 
-            if self._event_sink is not None:
+            if self._event_sink is not None and events:
+                tracked_by_id = {obj.track_id: obj for obj in tracked}
                 for event in events:
-                    self._event_sink.publish(event)
+                    enriched = event
+                    if self._snapshots_dir is not None:
+                        matched = tracked_by_id.get(event.track_id)
+                        if matched is not None:
+                            snap_rel = save_vehicle_snapshot(
+                                packet.frame,
+                                matched.bbox,
+                                base_dir=self._snapshots_dir,
+                                gate_name=runtime.config.camera_id,
+                                event_id=event.event_id,
+                                track_id=event.track_id,
+                                lane_code=event.lane_code or event.direction.value,
+                                captured_at_utc=packet.captured_at_utc,
+                            )
+                            if snap_rel is not None:
+                                enriched = replace(event, snapshot_path=snap_rel)
+                    self._event_sink.publish(enriched)
 
             self._update_effective_fps(runtime, now)
 
@@ -347,7 +382,24 @@ class MultiCameraOrchestrator:
             return queued
 
         try:
-            hints = self._control_client.send_heartbeat(self._worker_id, payload_cameras)
+            worker_metrics: dict[str, Any] = {
+                "active_cameras": len(payload_cameras),
+                "total_effective_fps": round(
+                    sum(float(item.get("effective_fps", 0.0)) for item in payload_cameras), 2
+                ),
+            }
+            gpu = collect_gpu_metrics()
+            if gpu:
+                worker_metrics.update(gpu)
+
+            try:
+                hints = self._control_client.send_heartbeat(
+                    self._worker_id,
+                    payload_cameras,
+                    worker_metrics,  # type: ignore[call-arg]
+                )
+            except TypeError:
+                hints = self._control_client.send_heartbeat(self._worker_id, payload_cameras)
             for hint in hints:
                 if not hint.get("needs_reload"):
                     continue
@@ -380,7 +432,11 @@ class MultiCameraOrchestrator:
             )
             return 0
 
-        remote_by_id = {cam.camera_id: cam for cam in remote_cameras}
+        remote_by_id = {
+            cam.camera_id: cam
+            for cam in remote_cameras
+            if self._camera_filter is None or self._camera_filter(cam)
+        }
         with self._runtimes_lock:
             current_versions = {
                 cid: rt.config.config_version for cid, rt in self._runtimes.items()
@@ -446,19 +502,30 @@ class MultiCameraOrchestrator:
 
     def _log_health_summary(self, now: float) -> None:
         with self._runtimes_lock:
-            for runtime in self._runtimes.values():
-                status, _, reconnects = runtime.reader.health_snapshot(now)
-                logger.info(
-                    "camera health summary",
-                    extra={
-                        "camera_id": runtime.config.camera_id,
-                        "status": status.value,
-                        "effective_fps": round(runtime.effective_fps, 2),
-                        "count_in": runtime.counter.count_in,
-                        "count_out": runtime.counter.count_out,
-                        "reconnect_count": reconnects,
-                    },
-                )
+            runtimes = list(self._runtimes.values())
+        logger.info(
+            "worker health summary",
+            extra={
+                "worker_id": self._worker_id,
+                "active_cameras": len(runtimes),
+                "max_batch_size": self._max_batch_size,
+                "last_ready_cameras": self._last_ready_count,
+                "last_batch_inference_ms": round(self._last_batch_inference_ms, 2),
+            },
+        )
+        for runtime in runtimes:
+            status, _, reconnects = runtime.reader.health_snapshot(now)
+            logger.info(
+                "camera health summary",
+                extra={
+                    "camera_id": runtime.config.camera_id,
+                    "status": status.value,
+                    "effective_fps": round(runtime.effective_fps, 2),
+                    "count_in": runtime.counter.count_in,
+                    "count_out": runtime.counter.count_out,
+                    "reconnect_count": reconnects,
+                },
+            )
 
     def _shutdown(self) -> None:
         self._stop_event.set()

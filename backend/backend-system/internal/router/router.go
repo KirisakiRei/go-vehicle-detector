@@ -10,7 +10,9 @@ import (
 
 	"go-detector/backend-system/internal/config"
 	"go-detector/backend-system/internal/handler"
+	"go-detector/backend-system/internal/lab"
 	"go-detector/backend-system/internal/middleware"
+	"go-detector/backend-system/internal/monitoring"
 	"go-detector/backend-system/internal/realtime"
 	"go-detector/backend-system/internal/relay"
 	"go-detector/backend-system/internal/repository"
@@ -58,18 +60,41 @@ func New(cfg *config.Config, db *gorm.DB, logger *slog.Logger) *gin.Engine {
 	}
 
 	broker := realtime.NewBroker()
-
+	labManager := lab.NewManager(
+		cfg.LabDataDir,
+		cfg.RawFootageDir,
+		cfg.DetectorWorkDir,
+		cfg.DetectorWorkerBin,
+		logger,
+	).WithMaxConcurrentRuns(cfg.LabMaxConcurrentRuns)
+	metricsCollector := monitoring.NewCollector(cfg.SnapshotsDir)
 	healthHandler := handler.NewHealthHandler(pinger)
+	authHandler := handler.NewAuthHandler(cfg.DashboardAuthSecret, cfg.AdminUsername, cfg.AdminPassword)
+	systemHandler := handler.NewSystemHandler(metricsCollector)
 	siteHandler := handler.NewSiteHandler(siteSvc)
-	cameraHandler := handler.NewCameraHandler(cameraSvc).WithBroadcaster(broker)
+	cameraHandler := handler.NewCameraHandler(cameraSvc).
+		WithBroadcaster(broker).
+		WithMetricsCollector(metricsCollector)
 	eventHandler := handler.NewCrossingEventHandler(eventSvc).WithBroadcaster(broker)
 	streamHandler := handler.NewStreamHandler(broker)
+	labHandler := handler.NewLabHandler(labManager, cfg.SnapshotsDir)
+
+	requireAdmin := middleware.RequireAuth(cfg.DashboardAuthSecret, "", false)
+	requireAdminOrWorker := middleware.RequireAuth(cfg.DashboardAuthSecret, cfg.WorkerAPIKey, true)
+	requireWorker := middleware.RequireWorkerKey(cfg.WorkerAPIKey)
 
 	engine.GET("/health", healthHandler.Check)
 
 	v1 := engine.Group("/api/v1")
 	{
-		sites := v1.Group("/sites")
+		auth := v1.Group("/auth")
+		auth.GET("/status", authHandler.Status)
+		auth.POST("/login", authHandler.Login)
+
+		system := v1.Group("/system", requireAdmin)
+		system.GET("/metrics", systemHandler.Metrics)
+
+		sites := v1.Group("/sites", requireAdmin)
 		sites.POST("", siteHandler.Create)
 		sites.GET("", siteHandler.List)
 		sites.GET("/:id", siteHandler.Get)
@@ -77,27 +102,40 @@ func New(cfg *config.Config, db *gorm.DB, logger *slog.Logger) *gin.Engine {
 		sites.DELETE("/:id", siteHandler.Delete)
 
 		cameras := v1.Group("/cameras")
-		cameras.POST("", cameraHandler.Create)
-		cameras.GET("", cameraHandler.List)
-		cameras.GET("/discover", cameraHandler.Discover)
-		cameras.GET("/:id", cameraHandler.Get)
-		cameras.GET("/:id/config", cameraHandler.GetConfig)
-		cameras.PUT("/:id/config", cameraHandler.UpdateConfig)
-		cameras.DELETE("/:id", cameraHandler.Delete)
+		cameras.POST("", requireAdmin, cameraHandler.Create)
+		cameras.GET("", requireAdminOrWorker, cameraHandler.List)
+		cameras.GET("/discover", requireAdmin, cameraHandler.Discover)
+		cameras.GET("/:id", requireAdmin, cameraHandler.Get)
+		cameras.GET("/:id/config", requireAdminOrWorker, cameraHandler.GetConfig)
+		cameras.PUT("/:id/config", requireAdmin, cameraHandler.UpdateConfig)
+		cameras.DELETE("/:id", requireAdmin, cameraHandler.Delete)
 
 		events := v1.Group("/crossing-events")
-		events.POST("", eventHandler.Create)
-		events.GET("", eventHandler.List)
-		events.GET("/export", eventHandler.Export)
+		events.POST("", requireWorker, eventHandler.Create)
+		events.GET("", requireAdmin, eventHandler.List)
+		events.GET("/export", requireAdmin, eventHandler.Export)
 
-		dashboard := v1.Group("/dashboard")
+		dashboard := v1.Group("/dashboard", requireAdmin)
 		dashboard.GET("/summary", eventHandler.DashboardSummary)
 		dashboard.GET("/hourly", eventHandler.DashboardHourly)
 
-		workers := v1.Group("/workers")
+		workers := v1.Group("/workers", requireWorker)
 		workers.POST("/heartbeat", cameraHandler.Heartbeat)
 
-		v1.GET("/stream/events", streamHandler.Events)
+		v1.GET("/stream/events", requireAdmin, streamHandler.Events)
+		v1.GET("/snapshots/*filepath", requireAdmin, labHandler.ServeProductionSnapshot)
+
+		labRoutes := v1.Group("/lab", requireAdmin)
+		labRoutes.GET("/videos", labHandler.ListVideos)
+		labRoutes.POST("/videos/upload", labHandler.UploadVideo)
+		labRoutes.GET("/videos/:source/:name", labHandler.StreamVideo)
+		labRoutes.DELETE("/videos/uploaded/:name", labHandler.DeleteUploadedVideo)
+		labRoutes.POST("/runs", labHandler.StartRun)
+		labRoutes.GET("/runs", labHandler.ListRuns)
+		labRoutes.GET("/runs/:id", labHandler.GetRun)
+		labRoutes.POST("/runs/:id/cancel", labHandler.CancelRun)
+		labRoutes.DELETE("/runs/:id", labHandler.DeleteRun)
+		labRoutes.GET("/runs/:id/files/*filepath", labHandler.ServeRunFile)
 	}
 
 	return engine

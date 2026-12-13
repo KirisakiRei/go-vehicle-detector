@@ -100,6 +100,7 @@ func (s *cameraService) Create(ctx context.Context, req dto.CreateCameraRequest)
 		Site:                *site,
 		Name:                strings.TrimSpace(req.Name),
 		GateType:            req.GateType,
+		AssignedWorker:      strings.TrimSpace(req.AssignedWorker),
 		SourceRTSPURL:       sourceRTSP,
 		RTSPURL:             relayRTSP,
 		WebRTCURL:           relayWebRTC,
@@ -158,6 +159,7 @@ func (s *cameraService) GetDetectionConfig(
 		SiteID:              camera.Site.Code,
 		ConfigVersion:       camera.ConfigVersion,
 		GateType:            camera.GateType,
+		AssignedWorker:      camera.AssignedWorker,
 		RTSPURL:             camera.RTSPURL,
 		TargetFPS:           camera.TargetFPS,
 		ConfidenceThreshold: camera.ConfidenceThreshold,
@@ -185,14 +187,15 @@ func (s *cameraService) List(
 	}
 
 	cameras, total, err := s.cameraRepo.List(ctx, repository.CameraListFilter{
-		SiteID:   siteUUID,
-		GateType: query.GateType,
-		Status:   query.Status,
-		Search:   query.Search,
-		SortBy:   query.SortBy,
-		Order:    query.Order,
-		Offset:   offset,
-		Limit:    perPage,
+		SiteID:         siteUUID,
+		GateType:       query.GateType,
+		Status:         query.Status,
+		AssignedWorker: query.AssignedWorker,
+		Search:         query.Search,
+		SortBy:         query.SortBy,
+		Order:          query.Order,
+		Offset:         offset,
+		Limit:          perPage,
 	})
 	if err != nil {
 		return nil, utils.PaginationMeta{}, err
@@ -235,6 +238,13 @@ func (s *cameraService) UpdateConfig(
 	if req.GateType != nil {
 		camera.GateType = *req.GateType
 		configChanged = true
+	}
+	if req.AssignedWorker != nil {
+		trimmedWorker := strings.TrimSpace(*req.AssignedWorker)
+		if trimmedWorker != camera.AssignedWorker {
+			camera.AssignedWorker = trimmedWorker
+			configChanged = true
+		}
 	}
 	sourceUpdated := false
 	if req.SourceRTSPURL != nil {
@@ -420,6 +430,7 @@ func toCameraResponse(camera *model.Camera) dto.CameraResponse {
 		SiteUUID:            camera.SiteID.String(),
 		Name:                camera.Name,
 		GateType:            camera.GateType,
+		AssignedWorker:      camera.AssignedWorker,
 		SourceRTSPURL:       camera.SourceRTSPURL,
 		RTSPURL:             camera.RTSPURL,
 		WebRTCURL:           camera.WebRTCURL,

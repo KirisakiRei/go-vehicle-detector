@@ -83,3 +83,24 @@ def test_tracker_separates_four_wheeler_and_motorcycle() -> None:
     assert len(first) == 1
     assert len(second) == 1
     assert second[0].track_id != first[0].track_id
+
+
+def test_tracker_rescues_recently_lost_track_with_low_conf_and_proximity() -> None:
+    tracker = ByteTracker(frame_rate=12.0, track_buffer_seconds=3.0, high_conf_threshold=0.35)
+
+    t1 = tracker.update([_det(300.0, 200.0, 420.0, 320.0, conf=0.85)], 1280, 720)
+    track_id = t1[0].track_id
+
+    # Miss 2 frames completely, then reappear at low conf (0.22) slightly shifted.
+    assert tracker.update([], 1280, 720) == []
+    assert tracker.update([], 1280, 720) == []
+    rescued = tracker.update([_det(315.0, 215.0, 435.0, 335.0, conf=0.22)], 1280, 720)
+    assert len(rescued) == 1
+    assert rescued[0].track_id == track_id
+
+    # Miss 8 frames while turning sharply (IoU < 0.20), reappear high-conf nearby -> Stage 3 rescue.
+    for _ in range(8):
+        tracker.update([], 1280, 720)
+    turned = tracker.update([_det(390.0, 240.0, 510.0, 360.0, conf=0.78)], 1280, 720)
+    assert len(turned) == 1
+    assert turned[0].track_id == track_id

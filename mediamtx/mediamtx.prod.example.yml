@@ -1,0 +1,35 @@
+# Production MediaMTX Relay Template for Go-Detector
+# Copy to mediamtx/mediamtx.prod.yml before deploying (gitignored).
+# Never commit real CCTV/NVR credentials to version control.
+
+logLevel: info
+logDestinations: [stdout]
+
+# Control API consumed by backend-system to register/sync camera RTSP paths dynamically.
+api: yes
+apiAddress: :9997
+
+# RTSP server consumed by backend-detector (single TCP pull per IP camera).
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+# WebRTC server consumed by frontend dashboard.
+# In Linux production, set webrtcAdditionalHosts to the server LAN IP if not using host network mode.
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcAllowOrigins: ['*']
+# webrtcAdditionalHosts: ['192.168.1.50']
+
+# Disable unused protocols to keep memory footprint and attack surface minimal.
+rtmp: no
+hls: no
+srt: no
+
+pathDefaults:
+  rtspTransport: tcp
+  sourceOnDemand: no
+
+paths:
+  all_others:

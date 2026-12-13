@@ -2,9 +2,11 @@ import {
   Building2,
   Camera,
   FileText,
+  FlaskConical,
   LayoutGrid,
   Moon,
   Radio,
+  Server,
   Sun,
   Video,
 } from "lucide-react";
@@ -29,7 +31,15 @@ const RAIL_ITEMS = [
   { to: "/events", label: "Events", icon: FileText, end: false },
   { to: "/cameras", label: "Cameras", icon: Camera, end: false },
   { to: "/sites", label: "Sites", icon: Building2, end: false },
+  { to: "/system", label: "System", icon: Server, end: false },
 ] as const;
+
+const LAB_RAIL_ITEM = {
+  to: "/lab",
+  label: "Video Lab",
+  icon: FlaskConical,
+  end: false,
+} as const;
 
 const MONITORING_TABS: NavTabItem[] = [
   { to: "/", label: "Dashboard", end: true },
@@ -40,7 +50,10 @@ const MONITORING_TABS: NavTabItem[] = [
 const INFRASTRUCTURE_TABS: NavTabItem[] = [
   { to: "/cameras", label: "Cameras", end: true },
   { to: "/sites", label: "Sites" },
+  { to: "/system", label: "System" },
 ];
+
+const LAB_TABS: NavTabItem[] = [{ to: "/lab", label: "Video Lab", end: true }];
 
 export function AppShell({ children }: AppShellProps) {
   const realtimeStatus = useRealtimeEvents();
@@ -62,16 +75,23 @@ export function AppShell({ children }: AppShellProps) {
     }
   }, [theme]);
 
+  const isLabGroup = location.pathname.startsWith("/lab");
   const isInfrastructureGroup =
-    location.pathname.startsWith("/cameras") || location.pathname.startsWith("/sites");
+    location.pathname.startsWith("/cameras") ||
+    location.pathname.startsWith("/sites") ||
+    location.pathname.startsWith("/system");
   const isCalibrating =
     location.pathname.startsWith("/cameras/") && location.pathname.endsWith("/calibrate");
 
-  const headerTabs: NavTabItem[] = isInfrastructureGroup
-    ? isCalibrating
-      ? [...INFRASTRUCTURE_TABS, { to: location.pathname, label: "Calibration" }]
-      : INFRASTRUCTURE_TABS
-    : MONITORING_TABS;
+  const headerTabs: NavTabItem[] = isLabGroup
+    ? LAB_TABS
+    : isInfrastructureGroup
+      ? isCalibrating
+        ? [...INFRASTRUCTURE_TABS, { to: location.pathname, label: "Calibration" }]
+        : INFRASTRUCTURE_TABS
+      : MONITORING_TABS;
+
+  const LabIcon = LAB_RAIL_ITEM.icon;
 
   return (
     <div className="relative min-h-screen bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
@@ -80,7 +100,7 @@ export function AppShell({ children }: AppShellProps) {
         aria-label="Primary sidebar navigation"
         className="fixed top-0 left-0 z-40 hidden h-screen w-[68px] select-none lg:flex lg:flex-col lg:justify-center"
       >
-        <div className="relative flex h-[min(560px,84vh)] w-[68px] flex-col items-center justify-between py-[96px] text-white">
+        <div className="relative flex h-[min(600px,88vh)] w-[68px] flex-col items-center justify-between py-[88px] text-white">
           <svg
             aria-hidden="true"
             viewBox="0 0 100 600"
@@ -90,7 +110,7 @@ export function AppShell({ children }: AppShellProps) {
             <path d="M 0 0 C 0 34, 100 44, 100 96 L 100 504 C 100 556, 0 566, 0 600 Z" />
           </svg>
 
-          <nav className="relative z-10 flex flex-col items-center gap-2.5">
+          <nav className="relative z-10 flex flex-col items-center gap-2">
             {RAIL_ITEMS.map(({ to, label, icon: Icon, end }) => (
               <NavLink
                 key={to}
@@ -118,6 +138,33 @@ export function AppShell({ children }: AppShellProps) {
                 )}
               </NavLink>
             ))}
+
+            <div className="my-1 h-px w-6 bg-white/18" aria-hidden="true" />
+
+            <NavLink
+              to={LAB_RAIL_ITEM.to}
+              end={LAB_RAIL_ITEM.end}
+              title={LAB_RAIL_ITEM.label}
+              aria-label={LAB_RAIL_ITEM.label}
+              className={({ isActive }) =>
+                cn(
+                  "group flex h-11 w-11 items-center justify-center rounded-2xl transition-[transform,background-color,color] duration-150 ease-[var(--ease-out-expo)] active:scale-[0.96]",
+                  isActive
+                    ? "bg-white text-[var(--navy)] shadow-xs"
+                    : "text-slate-300/85 hover:bg-white/10 hover:text-white",
+                )
+              }
+            >
+              {({ isActive }) => (
+                <LabIcon
+                  className={cn(
+                    "h-[18px] w-[18px] shrink-0",
+                    isActive ? "text-[var(--gold)]" : "text-slate-300/85 group-hover:text-white",
+                  )}
+                  aria-hidden="true"
+                />
+              )}
+            </NavLink>
           </nav>
 
           {/* Bottom Theme Toggle */}
@@ -146,7 +193,7 @@ export function AppShell({ children }: AppShellProps) {
         {/* Top Contextual Group Header Bar */}
         <header className="sticky top-0 z-20 border-b border-[var(--border-card)] bg-[var(--surface-canvas)]/92 backdrop-blur-md">
           <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
-            {/* Contextual Group Sub-Tabs (Desktop) & Full Quick Tabs (Mobile) */}
+            {/* Contextual Group Sub-Tabs (Desktop) */}
             <nav aria-label="Section navigation" className="hidden items-center gap-6 lg:flex">
               {headerTabs.map(({ to, label, end }) => (
                 <NavLink
@@ -172,7 +219,7 @@ export function AppShell({ children }: AppShellProps) {
               aria-label="Mobile navigation"
               className="flex items-center gap-4 overflow-x-auto lg:hidden"
             >
-              {RAIL_ITEMS.map(({ to, label, end }) => (
+              {[...RAIL_ITEMS, LAB_RAIL_ITEM].map(({ to, label, end }) => (
                 <NavLink
                   key={to}
                   to={to}

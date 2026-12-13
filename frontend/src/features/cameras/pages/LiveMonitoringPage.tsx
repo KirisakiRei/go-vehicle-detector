@@ -11,6 +11,7 @@ import {
   Maximize2,
   Minimize2,
   RefreshCw,
+  Search,
   SlidersHorizontal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -92,21 +93,65 @@ function LiveMonitorSkeleton() {
 
 export function LiveMonitoringPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [showOverlay, setShowOverlay] = useState(false);
+  const [overlayOverrides, setOverlayOverrides] = useState<Record<string, boolean>>({});
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [streamState, setStreamState] = useState<StreamState>("idle");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [listOffset, setListOffset] = useState(0);
+  const [cameraSearch, setCameraSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "online" | "issues">("all");
+  const [gateFilter, setGateFilter] = useState<"all" | "motorcycle" | "four_wheeler">("all");
   const stageRef = useRef<HTMLDivElement | null>(null);
 
-  const camerasQuery = useCameras({ per_page: 50 });
+  const camerasQuery = useCameras({ per_page: 100 });
   const cameras = useMemo(() => camerasQuery.data?.items ?? [], [camerasQuery.data?.items]);
+
+  const fleetCounts = useMemo(() => {
+    let online = 0;
+    let issues = 0;
+    for (const cam of cameras) {
+      if (cam.status === "online") {
+        online += 1;
+      } else {
+        issues += 1;
+      }
+    }
+    return { total: cameras.length, online, issues };
+  }, [cameras]);
+
+  const filteredCameras = useMemo(() => {
+    const q = cameraSearch.trim().toLowerCase();
+    return cameras.filter((cam) => {
+      if (statusFilter === "online" && cam.status !== "online") {
+        return false;
+      }
+      if (statusFilter === "issues" && cam.status === "online") {
+        return false;
+      }
+      if (gateFilter !== "all" && cam.gate_type !== gateFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${cam.name} ${cam.camera_id} ${cam.site_id} ${cam.assigned_worker ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [cameras, cameraSearch, statusFilter, gateFilter]);
+
   const requestedCameraId = searchParams.get("camera");
   const activeCamera = useMemo(
     () => pickDefaultCamera(cameras, requestedCameraId),
     [cameras, requestedCameraId],
   );
   const activeCameraId = activeCamera?.camera_id ?? "";
+  const showOverlay = activeCamera
+    ? (overlayOverrides[activeCamera.camera_id] ??
+      activeCamera.counting_zone.show_lines_overlay ??
+      true)
+    : false;
 
   const summaryQuery = useDashboardSummary({ camera_id: activeCameraId });
   const allSummaryQuery = useDashboardSummary({});
@@ -133,11 +178,11 @@ export function LiveMonitoringPage() {
     return map;
   }, [allSummaryQuery.data?.camera_breakdown]);
 
-  const maxListOffset = Math.max(0, cameras.length - VISIBLE_CAMERA_SLOTS);
+  const maxListOffset = Math.max(0, filteredCameras.length - VISIBLE_CAMERA_SLOTS);
   const clampedOffset = Math.min(listOffset, maxListOffset);
   const visibleCameras = useMemo(
-    () => cameras.slice(clampedOffset, clampedOffset + VISIBLE_CAMERA_SLOTS),
-    [cameras, clampedOffset],
+    () => filteredCameras.slice(clampedOffset, clampedOffset + VISIBLE_CAMERA_SLOTS),
+    [filteredCameras, clampedOffset],
   );
   const canPrevList = clampedOffset > 0;
   const canNextList = clampedOffset < maxListOffset;
@@ -227,17 +272,103 @@ export function LiveMonitoringPage() {
 
   return (
     <div className="flex flex-col gap-3 xl:h-[calc(100vh-108px)] xl:overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
-          Live Monitor
-        </h1>
-        <Link
-          to={`/cameras/${encodeURIComponent(activeCamera.camera_id)}/calibrate`}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.97]"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
-          Calibrate Lines
-        </Link>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)]">
+            Live Monitor
+          </h1>
+          <div className="flex items-center gap-1 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("all");
+                setListOffset(0);
+              }}
+              className={cn(
+                "rounded-lg px-2 py-1 transition-colors",
+                statusFilter === "all"
+                  ? "bg-[var(--ink-primary)] text-[var(--surface-card)]"
+                  : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+              )}
+            >
+              All {fleetCounts.total}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("online");
+                setListOffset(0);
+              }}
+              className={cn(
+                "rounded-lg px-2 py-1 transition-colors",
+                statusFilter === "online"
+                  ? "bg-[var(--emerald)] text-white"
+                  : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+              )}
+            >
+              Online {fleetCounts.online}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("issues");
+                setListOffset(0);
+              }}
+              className={cn(
+                "rounded-lg px-2 py-1 transition-colors",
+                statusFilter === "issues"
+                  ? "bg-amber-500 text-white"
+                  : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+              )}
+            >
+              Issues {fleetCounts.issues}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {fleetCounts.total > VISIBLE_CAMERA_SLOTS && (
+            <>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ink-muted)]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={cameraSearch}
+                  onChange={(e) => {
+                    setCameraSearch(e.target.value);
+                    setListOffset(0);
+                  }}
+                  placeholder="Search camera / site..."
+                  aria-label="Search cameras"
+                  className="w-44 rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--gold)] focus:outline-none"
+                />
+              </div>
+              <select
+                value={gateFilter}
+                onChange={(e) => {
+                  setGateFilter(e.target.value as "all" | "motorcycle" | "four_wheeler");
+                  setListOffset(0);
+                }}
+                aria-label="Filter by gate type"
+                className="rounded-xl border border-[var(--border-card)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] focus:border-[var(--gold)] focus:outline-none"
+              >
+                <option value="all">All Gates</option>
+                <option value="motorcycle">Motorcycle</option>
+                <option value="four_wheeler">Four Wheeler</option>
+              </select>
+            </>
+          )}
+          <Link
+            to={`/cameras/${encodeURIComponent(activeCamera.camera_id)}/calibrate`}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-card)] bg-[var(--surface-sand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ink-primary)] transition-[transform,background-color] duration-150 ease-[var(--ease-out-expo)] hover:bg-[var(--surface-sand-hover)] active:scale-[0.97]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--gold)]" aria-hidden="true" />
+            Calibrate Lines
+          </Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -268,10 +399,7 @@ export function LiveMonitoringPage() {
                 showOverlay ? "opacity-100" : "opacity-0",
               )}
             >
-              <ZoneOverlaySvg
-                roiPolygon={activeCamera.roi_polygon}
-                countingZone={activeCamera.counting_zone}
-              />
+              <ZoneOverlaySvg countingZone={activeCamera.counting_zone} />
             </div>
 
             {/* Top-right status pill so top-left CCTV OSD clock stays unobstructed */}
@@ -299,7 +427,12 @@ export function LiveMonitoringPage() {
             <div className="absolute right-3 bottom-3 flex items-center gap-2 text-white">
               <button
                 type="button"
-                onClick={() => setShowOverlay((prev) => !prev)}
+                onClick={() =>
+                  setOverlayOverrides((prev) => ({
+                    ...prev,
+                    [activeCamera.camera_id]: !showOverlay,
+                  }))
+                }
                 aria-pressed={showOverlay}
                 aria-label={showOverlay ? "Hide counting lines" : "Show counting lines"}
                 title={showOverlay ? "Hide counting lines" : "Show counting lines"}

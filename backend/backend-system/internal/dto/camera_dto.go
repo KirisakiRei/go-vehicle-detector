@@ -14,11 +14,20 @@ type NormalizedPointDTO struct {
 	Y float64 `json:"y"`
 }
 
+type CountingBranchDTO struct {
+	ID    string               `json:"id" binding:"required,min=1,max=64"`
+	Label string               `json:"label" binding:"required,min=1,max=120"`
+	Color string               `json:"color,omitempty" binding:"omitempty,max=32"`
+	Line  []NormalizedPointDTO `json:"line" binding:"required,len=2"`
+}
+
 type CountingZoneDTO struct {
-	EntryLine     []NormalizedPointDTO `json:"entry_line" binding:"required,len=2"`
-	ExitLine      []NormalizedPointDTO `json:"exit_line" binding:"required,len=2"`
-	InDirection   string               `json:"in_direction" binding:"required,oneof=entry_to_exit exit_to_entry"`
-	DirectionMode string               `json:"direction_mode,omitempty" binding:"omitempty,oneof=in out both"`
+	EntryLine        []NormalizedPointDTO `json:"entry_line" binding:"required,len=2"`
+	ExitLine         []NormalizedPointDTO `json:"exit_line" binding:"required,len=2"`
+	InDirection      string               `json:"in_direction" binding:"required,oneof=entry_to_exit exit_to_entry"`
+	DirectionMode    string               `json:"direction_mode,omitempty" binding:"omitempty,oneof=in out both"`
+	ShowLinesOverlay *bool                `json:"show_lines_overlay,omitempty"`
+	Branches         []CountingBranchDTO  `json:"branches,omitempty"`
 }
 
 type CreateCameraRequest struct {
@@ -26,6 +35,7 @@ type CreateCameraRequest struct {
 	SiteID              string               `json:"site_id" binding:"required,min=2,max=64"`
 	Name                string               `json:"name" binding:"required,min=2,max=120"`
 	GateType            string               `json:"gate_type" binding:"required,oneof=four_wheeler motorcycle mixed"`
+	AssignedWorker      string               `json:"assigned_worker" binding:"omitempty,max=64"`
 	SourceRTSPURL       string               `json:"source_rtsp_url" binding:"omitempty,max=512"`
 	RTSPURL             string               `json:"rtsp_url" binding:"omitempty,max=512"`
 	WebRTCURL           string               `json:"webrtc_url" binding:"omitempty,max=512"`
@@ -41,6 +51,7 @@ type CreateCameraRequest struct {
 type UpdateCameraConfigRequest struct {
 	Name                *string              `json:"name" binding:"omitempty,min=2,max=120"`
 	GateType            *string              `json:"gate_type" binding:"omitempty,oneof=four_wheeler motorcycle mixed"`
+	AssignedWorker      *string              `json:"assigned_worker" binding:"omitempty,max=64"`
 	SourceRTSPURL       *string              `json:"source_rtsp_url" binding:"omitempty,max=512"`
 	RTSPURL             *string              `json:"rtsp_url" binding:"omitempty,max=512"`
 	WebRTCURL           *string              `json:"webrtc_url" binding:"omitempty,max=512"`
@@ -55,9 +66,10 @@ type UpdateCameraConfigRequest struct {
 
 type ListCamerasQuery struct {
 	PaginationQuery
-	SiteID   string `form:"site_id" binding:"omitempty,max=64"`
-	GateType string `form:"gate_type" binding:"omitempty,oneof=four_wheeler motorcycle mixed"`
-	Status   string `form:"status" binding:"omitempty,oneof=online reconnecting offline degraded"`
+	SiteID         string `form:"site_id" binding:"omitempty,max=64"`
+	GateType       string `form:"gate_type" binding:"omitempty,oneof=four_wheeler motorcycle mixed"`
+	Status         string `form:"status" binding:"omitempty,oneof=online reconnecting offline degraded"`
+	AssignedWorker string `form:"assigned_worker" binding:"omitempty,max=64"`
 }
 
 type CameraResponse struct {
@@ -67,6 +79,7 @@ type CameraResponse struct {
 	SiteUUID            string               `json:"site_uuid"`
 	Name                string               `json:"name"`
 	GateType            string               `json:"gate_type"`
+	AssignedWorker      string               `json:"assigned_worker"`
 	SourceRTSPURL       string               `json:"source_rtsp_url"`
 	RTSPURL             string               `json:"rtsp_url"`
 	WebRTCURL           string               `json:"webrtc_url"`
@@ -93,6 +106,7 @@ type CameraDetectionConfigResponse struct {
 	SiteID              string               `json:"site_id"`
 	ConfigVersion       int                  `json:"config_version"`
 	GateType            string               `json:"gate_type"`
+	AssignedWorker      string               `json:"assigned_worker"`
 	RTSPURL             string               `json:"rtsp_url"`
 	TargetFPS           float64              `json:"target_fps"`
 	ConfidenceThreshold float64              `json:"confidence_threshold"`
@@ -127,6 +141,19 @@ func ValidateCountingZone(zone CountingZoneDTO) error {
 	}
 	if zone.DirectionMode != "" && zone.DirectionMode != "in" && zone.DirectionMode != "out" && zone.DirectionMode != "both" {
 		return fmt.Errorf("direction_mode must be in, out, or both")
+	}
+	seenBranches := make(map[string]struct{}, len(zone.Branches))
+	for i, branch := range zone.Branches {
+		if branch.ID == "" {
+			return fmt.Errorf("branches[%d].id is required", i)
+		}
+		if _, dup := seenBranches[branch.ID]; dup {
+			return fmt.Errorf("duplicate branch id: %s", branch.ID)
+		}
+		seenBranches[branch.ID] = struct{}{}
+		if err := validateVirtualLine(fmt.Sprintf("branches[%d].line", i), branch.Line); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -187,14 +214,39 @@ func ToModelCountingZone(zone CountingZoneDTO) model.CountingZone {
 	if mode == "" {
 		mode = "both"
 	}
+	showOverlay := true
+	if zone.ShowLinesOverlay != nil {
+		showOverlay = *zone.ShowLinesOverlay
+	}
+	var branches []model.CountingBranch
+	if len(zone.Branches) > 0 {
+		branches = make([]model.CountingBranch, len(zone.Branches))
+		for i, b := range zone.Branches {
+			line := make([]model.NormalizedPoint, len(b.Line))
+			for j, pt := range b.Line {
+				line[j] = model.NormalizedPoint{X: pt.X, Y: pt.Y}
+			}
+			color := b.Color
+			if color == "" {
+				color = "#10b981"
+			}
+			branches[i] = model.CountingBranch{
+				ID:    b.ID,
+				Label: b.Label,
+				Color: color,
+				Line:  line,
+			}
+		}
+	}
 	return model.CountingZone{
-		EntryLine:     entry,
-		ExitLine:      exit,
-		InDirection:   zone.InDirection,
-		DirectionMode: mode,
+		EntryLine:        entry,
+		ExitLine:         exit,
+		InDirection:      zone.InDirection,
+		DirectionMode:    mode,
+		ShowLinesOverlay: &showOverlay,
+		Branches:         branches,
 	}
 }
-
 func FromModelCountingZone(zone model.CountingZone) CountingZoneDTO {
 	entry := make([]NormalizedPointDTO, len(zone.EntryLine))
 	for i, pt := range zone.EntryLine {
@@ -204,10 +256,29 @@ func FromModelCountingZone(zone model.CountingZone) CountingZoneDTO {
 	for i, pt := range zone.ExitLine {
 		exit[i] = NormalizedPointDTO{X: pt.X, Y: pt.Y}
 	}
+	showOverlay := zone.EffectiveShowLinesOverlay()
+	var branches []CountingBranchDTO
+	if len(zone.Branches) > 0 {
+		branches = make([]CountingBranchDTO, len(zone.Branches))
+		for i, b := range zone.Branches {
+			line := make([]NormalizedPointDTO, len(b.Line))
+			for j, pt := range b.Line {
+				line[j] = NormalizedPointDTO{X: pt.X, Y: pt.Y}
+			}
+			branches[i] = CountingBranchDTO{
+				ID:    b.ID,
+				Label: b.Label,
+				Color: b.Color,
+				Line:  line,
+			}
+		}
+	}
 	return CountingZoneDTO{
-		EntryLine:     entry,
-		ExitLine:      exit,
-		InDirection:   zone.InDirection,
-		DirectionMode: zone.EffectiveDirectionMode(),
+		EntryLine:        entry,
+		ExitLine:         exit,
+		InDirection:      zone.InDirection,
+		DirectionMode:    zone.EffectiveDirectionMode(),
+		ShowLinesOverlay: &showOverlay,
+		Branches:         branches,
 	}
 }

@@ -355,3 +355,53 @@ def test_auto_discover_adds_and_removes_cameras_dynamically() -> None:
     orchestrator.process_once(now_monotonic=2.0)
     assert orchestrator.active_camera_ids() == {"cam-2"}
     assert created_readers["cam-1"].stopped is True
+
+
+def test_orchestrator_chunks_large_camera_bursts_by_max_batch_size() -> None:
+    detector = _BatchRecordingDetector()
+    configs = [_cam_cfg(f"cam-{i:02d}", GateType.MOTORCYCLE) for i in range(5)]
+    readers: list[_FakeReader] = []
+
+    def _make_reader(cfg: CameraConfig) -> _FakeReader:
+        r = _FakeReader(cfg.camera_id, cfg.rtsp_url or "")
+        r.push_frame(1.0)
+        readers.append(r)
+        return r
+
+    orchestrator = MultiCameraOrchestrator(
+        worker_id="worker-batch",
+        camera_configs=configs,
+        detector=detector,
+        reader_factory=_make_reader,
+        max_batch_size=2,
+    )
+
+    processed = orchestrator.process_once(now_monotonic=1.0)
+    assert processed == 5
+    assert detector.batch_sizes == [2, 2, 1]
+
+
+def test_build_camera_filter_shards_32_cameras_with_zero_overlap() -> None:
+    from detector_worker.main import build_camera_filter
+
+    cameras = [
+        _cam_cfg(
+            f"cam-site-{i:02d}",
+            GateType.MOTORCYCLE if i % 2 == 0 else GateType.FOUR_WHEELER,
+        )
+        for i in range(32)
+    ]
+    # Explicitly pin 1 camera to worker-0 regardless of CRC shard bucket.
+    pinned = cameras[0].model_copy(update={"assigned_worker": "worker-0"})
+    cameras[0] = pinned
+
+    f0 = build_camera_filter(worker_id="worker-0", shard_index=0, shard_total=2)
+    f1 = build_camera_filter(worker_id="worker-1", shard_index=1, shard_total=2)
+
+    set0 = {c.camera_id for c in cameras if f0(c)}
+    set1 = {c.camera_id for c in cameras if f1(c)}
+
+    assert "cam-site-00" in set0
+    assert "cam-site-00" not in set1
+    assert set0.isdisjoint(set1)
+    assert len(set0 | set1) == 32

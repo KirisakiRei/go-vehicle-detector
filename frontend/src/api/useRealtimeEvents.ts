@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { getApiBaseUrl } from "./client";
+import { appendAuthTokenToUrl, getApiBaseUrl } from "./client";
 
 export type RealtimeStatus = "connecting" | "live" | "reconnecting";
 
@@ -17,7 +17,7 @@ export function useRealtimeEvents(): RealtimeStatus {
       return;
     }
 
-    const source = new EventSource(`${getApiBaseUrl()}/api/v1/stream/events`);
+    const source = new EventSource(appendAuthTokenToUrl(`${getApiBaseUrl()}/api/v1/stream/events`));
 
     const onOpen = () => {
       setStatus("live");

@@ -89,7 +89,9 @@ class _ConstantVelocityKalman:
         )
         self.cov = np.diag(std * std)
 
-    def predict(self) -> BoundingBox:
+    def predict(self, *, velocity_decay: float = 1.0) -> BoundingBox:
+        if velocity_decay < 1.0:
+            self.mean[4:8] *= velocity_decay
         scale = max(float(self.mean[2]), float(self.mean[3]), 10.0)
         q_std = np.array(
             [
@@ -139,7 +141,14 @@ class _Track:
     frames_since_update: int = 0
 
     def predict(self) -> None:
-        self.bbox = self.kalman.predict()
+        # Damp velocity during occlusion so queued/turning vehicles do not drift off-screen.
+        if self.frames_since_update == 0:
+            decay = 1.0
+        elif self.frames_since_update <= 3:
+            decay = 0.75
+        else:
+            decay = 0.0
+        self.bbox = self.kalman.predict(velocity_decay=decay)
         self.frames_since_update += 1
 
     def apply_detection(self, detection: Detection) -> None:
@@ -185,8 +194,52 @@ def _match_tracks(
     return (matched, sorted(unmatched_tracks), sorted(unmatched_dets))
 
 
+def _match_lost_by_proximity(
+    tracks: Sequence[_Track],
+    detections: Sequence[Detection],
+    *,
+    max_norm_dist: float = 0.65,
+    min_area_ratio: float = 0.40,
+    max_area_ratio: float = 2.50,
+) -> tuple[list[tuple[int, int]], list[int], list[int]]:
+    """Re-associate lost tracks using normalized center distance + size consistency."""
+    if not tracks or not detections:
+        return ([], list(range(len(tracks))), list(range(len(detections))))
+
+    cost = np.full((len(tracks), len(detections)), _HIGH_COST, dtype=np.float64)
+    for t_idx, track in enumerate(tracks):
+        t_vec = _bbox_to_cxcywh(track.bbox)
+        t_area = t_vec[2] * t_vec[3]
+        t_diag = float(np.hypot(t_vec[2], t_vec[3]))
+        for d_idx, det in enumerate(detections):
+            if track.vehicle_type != det.vehicle_type:
+                continue
+            d_vec = _bbox_to_cxcywh(det.bbox)
+            d_area = d_vec[2] * d_vec[3]
+            area_ratio = d_area / max(1.0, t_area)
+            if area_ratio < min_area_ratio or area_ratio > max_area_ratio:
+                continue
+            scale = max(t_diag, float(np.hypot(d_vec[2], d_vec[3])), 1.0)
+            norm_dist = float(np.hypot(d_vec[0] - t_vec[0], d_vec[1] - t_vec[1])) / scale
+            if norm_dist <= max_norm_dist:
+                cost[t_idx, d_idx] = norm_dist
+
+    row_indices, col_indices = linear_sum_assignment(cost)
+    matched: list[tuple[int, int]] = []
+    unmatched_tracks = set(range(len(tracks)))
+    unmatched_dets = set(range(len(detections)))
+    for r_idx, c_idx in zip(row_indices, col_indices, strict=True):
+        if cost[r_idx, c_idx] >= _HIGH_COST:
+            continue
+        matched.append((int(r_idx), int(c_idx)))
+        unmatched_tracks.discard(int(r_idx))
+        unmatched_dets.discard(int(c_idx))
+
+    return (matched, sorted(unmatched_tracks), sorted(unmatched_dets))
+
+
 class ByteTracker:
-    """Isolated per-camera ByteTrack tracker with 2-stage high/low confidence matching."""
+    """Isolated per-camera ByteTrack tracker with 2-stage IoU + lost-track proximity recovery."""
 
     def __init__(
         self,
@@ -196,7 +249,8 @@ class ByteTracker:
         high_conf_threshold: float = 0.35,
         low_conf_threshold: float = 0.10,
         stage1_min_iou: float = 0.20,
-        stage2_min_iou: float = 0.50,
+        stage2_min_iou: float = 0.30,
+        stage2_max_lost_frames: int = 5,
     ) -> None:
         effective_fps = max(1, round(frame_rate))
         self._max_lost_frames = max(effective_fps, round(effective_fps * track_buffer_seconds))
@@ -204,7 +258,7 @@ class ByteTracker:
         self._low_conf_threshold = low_conf_threshold
         self._stage1_min_iou = stage1_min_iou
         self._stage2_min_iou = stage2_min_iou
-
+        self._stage2_max_lost_frames = stage2_max_lost_frames
         self._tracks: list[_Track] = []
         self._next_track_id = 1
 
@@ -233,26 +287,50 @@ class ByteTracker:
         for t_idx, d_idx in matched_s1:
             self._tracks[t_idx].apply_detection(high_dets[d_idx])
 
-        # Stage 2: rescue briefly occluded active tracks using low-confidence detections.
-        remaining_active_indices = [
-            idx for idx in unmatched_track_indices if self._tracks[idx].is_active
+        # Stage 2: rescue active and recently occluded tracks using low-confidence detections.
+        stage2_indices = [
+            idx
+            for idx in unmatched_track_indices
+            if self._tracks[idx].is_active
+            or self._tracks[idx].frames_since_update <= self._stage2_max_lost_frames
         ]
-        remaining_active_tracks = [self._tracks[idx] for idx in remaining_active_indices]
+        stage2_tracks = [self._tracks[idx] for idx in stage2_indices]
 
         matched_s2, still_unmatched_local, _ = _match_tracks(
-            remaining_active_tracks,
+            stage2_tracks,
             low_dets,
             min_iou=self._stage2_min_iou,
         )
+        matched_s2_global: set[int] = set()
         for local_t_idx, d_idx in matched_s2:
-            global_t_idx = remaining_active_indices[local_t_idx]
+            global_t_idx = stage2_indices[local_t_idx]
             self._tracks[global_t_idx].apply_detection(low_dets[d_idx])
+            matched_s2_global.add(global_t_idx)
 
         for local_t_idx in still_unmatched_local:
-            global_t_idx = remaining_active_indices[local_t_idx]
+            global_t_idx = stage2_indices[local_t_idx]
             self._tracks[global_t_idx].is_active = False
 
-        # Start new tracks for unmatched high-confidence detections.
+        # Stage 3: re-associate remaining high-conf detections with lost tracks by center proximity.
+        remaining_lost_indices = [
+            idx
+            for idx in unmatched_track_indices
+            if idx not in matched_s2_global and not self._tracks[idx].is_active
+        ]
+        if remaining_lost_indices and unmatched_high_indices:
+            lost_tracks = [self._tracks[idx] for idx in remaining_lost_indices]
+            remaining_high_dets = [high_dets[idx] for idx in unmatched_high_indices]
+            matched_s3, _, unmatched_s3_local = _match_lost_by_proximity(
+                lost_tracks,
+                remaining_high_dets,
+            )
+            for local_t_idx, local_d_idx in matched_s3:
+                global_t_idx = remaining_lost_indices[local_t_idx]
+                global_d_idx = unmatched_high_indices[local_d_idx]
+                self._tracks[global_t_idx].apply_detection(high_dets[global_d_idx])
+            unmatched_high_indices = [unmatched_high_indices[i] for i in unmatched_s3_local]
+
+        # Start new tracks for genuinely unmatched high-confidence detections.
         for d_idx in unmatched_high_indices:
             det = high_dets[d_idx]
             self._tracks.append(
@@ -277,7 +355,7 @@ class ByteTracker:
                 bbox=track.bbox,
                 vehicle_type=track.vehicle_type,
                 confidence=track.confidence,
-                anchor=track.bbox.bottom_center_normalized(frame_width, frame_height),
+                anchor=track.bbox.lower_center_normalized(frame_width, frame_height),
             )
             for track in self._tracks
             if track.is_active

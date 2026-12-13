@@ -1,9 +1,13 @@
-"""Debug video writer overlaying ROI, double-line zone, track IDs, anchors, and counts."""
+"""Debug video writer overlaying ROI, virtual lines/branches, track IDs, anchors, and counts."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import logging
+from collections import deque
+from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
+from typing import Protocol
 
 import cv2
 import numpy as np
@@ -13,11 +17,13 @@ from detector_worker.config.camera_schema import CameraConfig
 from detector_worker.counter.geometry import normalized_to_pixel
 from detector_worker.domain.errors import VideoSourceError
 from detector_worker.domain.types import (
+    CrossingEvent,
     DirectionMode,
-    InDirection,
     TrackedObject,
     VehicleType,
 )
+
+logger = logging.getLogger(__name__)
 
 _COLOR_ROI = (200, 180, 60)
 _COLOR_ENTRY = (0, 215, 255)
@@ -29,6 +35,97 @@ _COLOR_TEXT = (255, 255, 255)
 _COLOR_HUD_BG = (20, 22, 26)
 _COLOR_HUD_DIVIDER = (70, 74, 82)
 _COLOR_WATERMARK_TEXT = (235, 240, 245)
+
+
+def _hex_to_bgr(raw_hex: str, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    cleaned = raw_hex.strip().lstrip("#")
+    if len(cleaned) != 6:
+        return fallback
+    try:
+        r = int(cleaned[0:2], 16)
+        g = int(cleaned[2:4], 16)
+        b = int(cleaned[4:6], 16)
+    except ValueError:
+        return fallback
+    return (b, g, r)
+
+
+class _FrameWriter(Protocol):
+    def write(self, frame: npt.NDArray[np.uint8]) -> None: ...
+    def release(self) -> None: ...
+
+
+class _PyAvH264Writer:
+    """Compact browser/WhatsApp-ready H.264 MP4 writer using bundled PyAV libx264."""
+
+    def __init__(self, output_path: Path, fps: float, frame_size: tuple[int, int]) -> None:
+        import av
+
+        width, height = frame_size
+        # H.264 yuv420p requires even dimensions.
+        self._width = width - (width % 2)
+        self._height = height - (height % 2)
+        rate = Fraction(max(1.0, fps)).limit_denominator(1000)
+
+        self._container = av.open(str(output_path), mode="w", options={"movflags": "faststart"})
+        self._stream = self._container.add_stream("libx264", rate=rate)
+        self._stream.width = self._width
+        self._stream.height = self._height
+        self._stream.pix_fmt = "yuv420p"
+        self._stream.options = {"crf": "28", "preset": "veryfast"}
+
+    def write(self, frame: npt.NDArray[np.uint8]) -> None:
+        import av
+
+        img = (
+            np.asarray(cv2.resize(frame, (self._width, self._height)), dtype=np.uint8)
+            if frame.shape[1] != self._width or frame.shape[0] != self._height
+            else frame
+        )
+        video_frame = av.VideoFrame.from_ndarray(img, format="bgr24")
+        for packet in self._stream.encode(video_frame):
+            self._container.mux(packet)
+
+    def release(self) -> None:
+        try:
+            for packet in self._stream.encode():
+                self._container.mux(packet)
+        finally:
+            self._container.close()
+
+
+class _OpenCvWriterAdapter:
+    def __init__(self, writer: cv2.VideoWriter) -> None:
+        self._writer = writer
+
+    def write(self, frame: npt.NDArray[np.uint8]) -> None:
+        self._writer.write(frame)
+
+    def release(self) -> None:
+        self._writer.release()
+
+
+def _open_video_writer(
+    output_path: Path,
+    fps: float,
+    frame_size: tuple[int, int],
+) -> _FrameWriter:
+    # Prefer PyAV libx264 (CRF 28 + faststart) for ~20x smaller, browser/mobile-ready MP4s.
+    try:
+        return _PyAvH264Writer(output_path, fps, frame_size)
+    except Exception as exc:
+        logger.warning(
+            "PyAV H.264 writer unavailable, falling back to OpenCV VideoWriter",
+            extra={"error": str(exc)},
+        )
+
+    for codec in ("avc1", "mp4v"):
+        fourcc = cv2.VideoWriter.fourcc(*codec)
+        writer = cv2.VideoWriter(str(output_path), fourcc, max(1.0, fps), frame_size)
+        if writer.isOpened():
+            return _OpenCvWriterAdapter(writer)
+        writer.release()
+    raise VideoSourceError(f"failed to open debug video writer: {output_path}")
 
 
 class DebugVideoAnnotator:
@@ -45,21 +142,17 @@ class DebugVideoAnnotator:
         watermark: str | None = None,
     ) -> None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        fourcc = cv2.VideoWriter.fourcc(*"mp4v")
-        writer = cv2.VideoWriter(
-            str(output_path),
-            fourcc,
-            max(1.0, fps),
-            (frame_width, frame_height),
-        )
-        if not writer.isOpened():
-            raise VideoSourceError(f"failed to open debug video writer: {output_path}")
-
-        self._writer = writer
+        self._writer = _open_video_writer(output_path, fps, (frame_width, frame_height))
         self._config = camera_config
         self._width = frame_width
         self._height = frame_height
         self._watermark = watermark.strip() if watermark and watermark.strip() else None
+        self._branch_colors: dict[str, tuple[int, int, int]] = {
+            branch.id: _hex_to_bgr(branch.color, _COLOR_EXIT)
+            for branch in camera_config.counting_zone.branches
+        }
+        self._trails: dict[int, deque[tuple[int, int]]] = {}
+        self._counted_tracks: dict[int, tuple[str, tuple[int, int, int]]] = {}
 
     def write_frame(
         self,
@@ -68,12 +161,25 @@ class DebugVideoAnnotator:
         count_in: int,
         count_out: int,
         frame_index: int,
+        *,
+        counts_by_lane: Mapping[str, int] | None = None,
+        events: Sequence[CrossingEvent] | None = None,
     ) -> None:
+        if events:
+            for event in events:
+                tag = (event.lane_label or event.direction.value).upper()
+                color = (
+                    self._branch_colors.get(event.lane_code, _COLOR_EXIT)
+                    if event.lane_code
+                    else _COLOR_EXIT
+                )
+                self._counted_tracks[event.track_id] = (tag, color)
+
         canvas = frame.copy()
         self._draw_roi(canvas)
         self._draw_counting_zone(canvas)
         self._draw_tracked_objects(canvas, tracked_objects)
-        self._draw_hud(canvas, count_in, count_out, frame_index)
+        self._draw_hud(canvas, count_in, count_out, frame_index, counts_by_lane=counts_by_lane)
         self._writer.write(canvas)
 
     def close(self) -> None:
@@ -83,7 +189,6 @@ class DebugVideoAnnotator:
         roi_points = self._config.roi_points()
         if len(roi_points) < 3:
             return
-
         pixel_pts = np.array(
             [normalized_to_pixel(pt, self._width, self._height) for pt in roi_points],
             dtype=np.int32,
@@ -92,19 +197,12 @@ class DebugVideoAnnotator:
 
     def _draw_counting_zone(self, canvas: npt.NDArray[np.uint8]) -> None:
         entry_a, entry_b = self._config.counting_zone.entry_segment()
-        exit_a, exit_b = self._config.counting_zone.exit_segment()
-
         ep1 = normalized_to_pixel(entry_a, self._width, self._height)
         ep2 = normalized_to_pixel(entry_b, self._width, self._height)
-        xp1 = normalized_to_pixel(exit_a, self._width, self._height)
-        xp2 = normalized_to_pixel(exit_b, self._width, self._height)
-
-        cv2.line(canvas, ep1, ep2, _COLOR_ENTRY, 2, cv2.LINE_AA)
-        cv2.line(canvas, xp1, xp2, _COLOR_EXIT, 2, cv2.LINE_AA)
-
+        cv2.line(canvas, ep1, ep2, _COLOR_ENTRY, 3, cv2.LINE_AA)
         cv2.putText(
             canvas,
-            "ENTRY",
+            "IN 1 (ENTRY)" if self._config.counting_zone.branches else "ENTRY",
             (ep1[0] + 6, max(18, ep1[1] - 6)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.55,
@@ -112,6 +210,30 @@ class DebugVideoAnnotator:
             2,
             cv2.LINE_AA,
         )
+
+        if self._config.counting_zone.branches:
+            for branch in self._config.counting_zone.branches:
+                ba, bb = branch.segment()
+                bp1 = normalized_to_pixel(ba, self._width, self._height)
+                bp2 = normalized_to_pixel(bb, self._width, self._height)
+                color = _hex_to_bgr(branch.color, _COLOR_EXIT)
+                cv2.line(canvas, bp1, bp2, color, 3, cv2.LINE_AA)
+                cv2.putText(
+                    canvas,
+                    branch.label.upper(),
+                    (bp1[0] + 6, max(18, bp1[1] - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    color,
+                    2,
+                    cv2.LINE_AA,
+                )
+            return
+
+        exit_a, exit_b = self._config.counting_zone.exit_segment()
+        xp1 = normalized_to_pixel(exit_a, self._width, self._height)
+        xp2 = normalized_to_pixel(exit_b, self._width, self._height)
+        cv2.line(canvas, xp1, xp2, _COLOR_EXIT, 3, cv2.LINE_AA)
         cv2.putText(
             canvas,
             "EXIT",
@@ -123,38 +245,40 @@ class DebugVideoAnnotator:
             cv2.LINE_AA,
         )
 
-        entry_mid = ((ep1[0] + ep2[0]) // 2, (ep1[1] + ep2[1]) // 2)
-        exit_mid = ((xp1[0] + xp2[0]) // 2, (xp1[1] + xp2[1]) // 2)
-        in_start, in_end = (
-            (entry_mid, exit_mid)
-            if self._config.counting_zone.in_direction == InDirection.ENTRY_TO_EXIT
-            else (exit_mid, entry_mid)
-        )
-        mode = self._config.counting_zone.direction_mode
-        if mode in (DirectionMode.IN, DirectionMode.BOTH):
-            cv2.arrowedLine(canvas, in_start, in_end, _COLOR_EXIT, 2, tipLength=0.35)
-        if mode in (DirectionMode.OUT, DirectionMode.BOTH):
-            offset = 14 if mode == DirectionMode.BOTH else 0
-            out_start = (in_end[0] + offset, in_end[1])
-            out_end = (in_start[0] + offset, in_start[1])
-            cv2.arrowedLine(canvas, out_start, out_end, _COLOR_ENTRY, 2, tipLength=0.35)
-
     def _draw_tracked_objects(
         self,
         canvas: npt.NDArray[np.uint8],
         tracked_objects: Sequence[TrackedObject],
     ) -> None:
+        active_ids = {obj.track_id for obj in tracked_objects}
+        if len(self._trails) > 128:
+            for stale_id in [tid for tid in self._trails if tid not in active_ids]:
+                del self._trails[stale_id]
+
         for obj in tracked_objects:
-            color = _COLOR_R4 if obj.vehicle_type == VehicleType.FOUR_WHEELER else _COLOR_MOTO
+            counted_info = self._counted_tracks.get(obj.track_id)
+            if counted_info is not None:
+                tag, color = counted_info
+                thickness = 3
+                label = f"#{obj.track_id} OK:{tag} {obj.confidence:.2f}"
+            else:
+                color = _COLOR_R4 if obj.vehicle_type == VehicleType.FOUR_WHEELER else _COLOR_MOTO
+                thickness = 2
+                short_cls = "R4" if obj.vehicle_type == VehicleType.FOUR_WHEELER else "MOTO"
+                label = f"#{obj.track_id} {short_cls} {obj.confidence:.2f}"
+
             p1 = (int(obj.bbox.x1), int(obj.bbox.y1))
             p2 = (int(obj.bbox.x2), int(obj.bbox.y2))
-            cv2.rectangle(canvas, p1, p2, color, 2)
+            cv2.rectangle(canvas, p1, p2, color, thickness)
 
             anchor_px = normalized_to_pixel(obj.anchor, self._width, self._height)
-            cv2.circle(canvas, anchor_px, 4, _COLOR_ANCHOR, -1)
+            trail = self._trails.setdefault(obj.track_id, deque(maxlen=12))
+            trail.append(anchor_px)
+            if len(trail) >= 2:
+                pts = np.array(trail, dtype=np.int32)
+                cv2.polylines(canvas, [pts], isClosed=False, color=color, thickness=2)
 
-            short_cls = "R4" if obj.vehicle_type == VehicleType.FOUR_WHEELER else "MOTO"
-            label = f"#{obj.track_id} {short_cls} {obj.confidence:.2f}"
+            cv2.circle(canvas, anchor_px, 4, _COLOR_ANCHOR, -1)
             cv2.putText(
                 canvas,
                 label,
@@ -172,11 +296,14 @@ class DebugVideoAnnotator:
         count_in: int,
         count_out: int,
         frame_index: int,
+        *,
+        counts_by_lane: Mapping[str, int] | None = None,
     ) -> None:
-        x1, y1, x2 = 12, 12, 316
-        y2 = 132 if self._watermark else 98
+        branches = self._config.counting_zone.branches
+        branch_lines = len(branches) if branches else 0
+        x1, y1, x2 = 12, 12, 336
+        y2 = 98 + (branch_lines * 22) + (34 if self._watermark else 0)
 
-        # Semi-transparent HUD backdrop for clean readability over bright/dark footage.
         overlay = canvas.copy()
         cv2.rectangle(overlay, (x1, y1), (x2, y2), _COLOR_HUD_BG, -1)
         cv2.addWeighted(overlay, 0.76, canvas, 0.24, 0.0, dst=canvas)
@@ -192,9 +319,10 @@ class DebugVideoAnnotator:
             1,
             cv2.LINE_AA,
         )
+
         mode = self._config.counting_zone.direction_mode
-        if mode == DirectionMode.IN:
-            count_text = f"IN: {count_in}"
+        if branches or mode == DirectionMode.IN:
+            count_text = f"TOTAL IN: {count_in}"
         elif mode == DirectionMode.OUT:
             count_text = f"OUT: {count_out}"
         else:
@@ -209,10 +337,27 @@ class DebugVideoAnnotator:
             2,
             cv2.LINE_AA,
         )
+
+        cursor_y = 87
+        for branch in branches:
+            branch_count = (counts_by_lane or {}).get(branch.id, 0)
+            color = _hex_to_bgr(branch.color, _COLOR_EXIT)
+            cv2.putText(
+                canvas,
+                f"{branch.label}: {branch_count}",
+                (26, cursor_y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.52,
+                color,
+                2,
+                cv2.LINE_AA,
+            )
+            cursor_y += 22
+
         cv2.putText(
             canvas,
             f"FRAME: {frame_index}",
-            (26, 87),
+            (26, cursor_y),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.46,
             (180, 184, 194),
@@ -222,13 +367,13 @@ class DebugVideoAnnotator:
 
         if self._watermark is None:
             return
-
-        cv2.line(canvas, (26, 98), (x2 - 14, 98), _COLOR_HUD_DIVIDER, 1, cv2.LINE_AA)
-        cv2.circle(canvas, (31, 116), 4, _COLOR_ENTRY, -1, cv2.LINE_AA)
+        divider_y = cursor_y + 11
+        cv2.line(canvas, (26, divider_y), (x2 - 14, divider_y), _COLOR_HUD_DIVIDER, 1, cv2.LINE_AA)
+        cv2.circle(canvas, (31, divider_y + 18), 4, _COLOR_ENTRY, -1, cv2.LINE_AA)
         cv2.putText(
             canvas,
             self._watermark,
-            (43, 121),
+            (43, divider_y + 23),
             cv2.FONT_HERSHEY_DUPLEX,
             0.58,
             _COLOR_WATERMARK_TEXT,

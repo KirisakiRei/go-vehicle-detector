@@ -4,7 +4,11 @@ import type { CountingZone, DirectionMode, NormalizedPoint } from "../types/doma
 const MIN_SEGMENT_LENGTH_SQ = 1e-6;
 
 export function resolveDirectionMode(zone?: CountingZone | null): DirectionMode {
-  if (zone?.direction_mode === "in" || zone?.direction_mode === "out" || zone?.direction_mode === "both") {
+  if (
+    zone?.direction_mode === "in" ||
+    zone?.direction_mode === "out" ||
+    zone?.direction_mode === "both"
+  ) {
     return zone.direction_mode;
   }
   return "both";
@@ -64,11 +68,27 @@ const virtualLineSchema = z
     return dx * dx + dy * dy >= MIN_SEGMENT_LENGTH_SQ;
   }, "Virtual line endpoints must not coincide");
 
+export const countingBranchSchema = z.object({
+  id: z.string().trim().min(1, "Branch id is required"),
+  label: z.string().trim().min(1, "Branch label is required"),
+  color: z.string().trim().min(1),
+  line: virtualLineSchema,
+});
+
 export const countingZoneSchema = z.object({
   entry_line: virtualLineSchema,
   exit_line: virtualLineSchema,
   in_direction: z.enum(["entry_to_exit", "exit_to_entry"]),
   direction_mode: z.enum(["in", "out", "both"]).optional(),
+  show_lines_overlay: z.boolean().optional(),
+  branches: z
+    .array(countingBranchSchema)
+    .max(6, "Maximum 6 counting branches allowed")
+    .refine((items) => {
+      const ids = new Set(items.map((item) => item.id.toLowerCase()));
+      return ids.size === items.length;
+    }, "Branch identifiers must be unique")
+    .optional(),
 });
 
 export const roiPolygonSchema = z

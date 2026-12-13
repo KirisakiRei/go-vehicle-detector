@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -132,3 +133,35 @@ def test_backend_api_client_fetch_config_and_heartbeat() -> None:
         assert hints[0]["needs_reload"] is True
     finally:
         client.close()
+
+
+def test_backend_api_client_sends_worker_key_and_metrics() -> None:
+    captured_headers: dict[str, str] = {}
+    captured_body: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured_headers, captured_body
+        captured_headers = dict(request.headers)
+        captured_body = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"success": True, "data": {"cameras": []}})
+
+    client = BackendApiClient(
+        "http://backend.local",
+        api_key="secret-worker-token",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        client.send_heartbeat(
+            "worker-gpu-01",
+            [{"camera_id": "cam-1", "status": "online", "effective_fps": 12.0}],
+            metrics={"active_cameras": 1, "gpu_util_pct": 42.5, "vram_used_mb": 1400.0},
+        )
+    finally:
+        client.close()
+
+    assert captured_headers.get("x-worker-key") == "secret-worker-token"
+    assert captured_body.get("metrics") == {
+        "active_cameras": 1,
+        "gpu_util_pct": 42.5,
+        "vram_used_mb": 1400.0,
+    }

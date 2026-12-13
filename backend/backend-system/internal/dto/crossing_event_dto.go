@@ -14,8 +14,9 @@ type CreateCrossingEventRequest struct {
 	Confidence   float64 `json:"confidence" binding:"gte=0,lte=1"`
 	CrossedAt    string  `json:"crossed_at" binding:"required"`
 	SnapshotPath *string `json:"snapshot_path"`
+	LaneCode     *string `json:"lane_code,omitempty" binding:"omitempty,max=64"`
+	LaneLabel    *string `json:"lane_label,omitempty" binding:"omitempty,max=120"`
 }
-
 type CrossingEventResponse struct {
 	EventID      string    `json:"event_id"`
 	SiteID       string    `json:"site_id"`
@@ -27,6 +28,8 @@ type CrossingEventResponse struct {
 	Confidence   float64   `json:"confidence"`
 	CrossedAt    time.Time `json:"crossed_at"`
 	SnapshotPath *string   `json:"snapshot_path"`
+	LaneCode     *string   `json:"lane_code,omitempty"`
+	LaneLabel    *string   `json:"lane_label,omitempty"`
 }
 
 type ListCrossingEventsQuery struct {

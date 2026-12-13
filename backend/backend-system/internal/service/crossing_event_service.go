@@ -83,6 +83,8 @@ func (s *crossingEventService) Record(
 		Confidence:   req.Confidence,
 		CrossedAt:    crossedAt.UTC(),
 		SnapshotPath: req.SnapshotPath,
+		LaneCode:     req.LaneCode,
+		LaneLabel:    req.LaneLabel,
 	}
 
 	if err := s.eventRepo.Create(ctx, event); err != nil {
@@ -426,5 +428,7 @@ func toCrossingEventResponse(event *model.CrossingEvent) dto.CrossingEventRespon
 		Confidence:   event.Confidence,
 		CrossedAt:    event.CrossedAt.UTC(),
 		SnapshotPath: event.SnapshotPath,
+		LaneCode:     event.LaneCode,
+		LaneLabel:    event.LaneLabel,
 	}
 }

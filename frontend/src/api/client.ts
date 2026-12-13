@@ -1,6 +1,48 @@
 import type { ApiErrorResponse, ApiSuccessResponse, PaginatedResult, PaginationMeta } from "./types";
 
 const DEFAULT_API_BASE_URL = "http://localhost:8080";
+const AUTH_TOKEN_STORAGE_KEY = "go_detector_access_token";
+
+export const AUTH_UNAUTHORIZED_EVENT = "go-detector:unauthorized";
+
+export function getAuthToken(): string {
+  try {
+    return typeof sessionStorage !== "undefined"
+      ? sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || ""
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAuthToken(token: string): void {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    }
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
+export function appendAuthTokenToUrl(rawUrl: string): string {
+  const token = getAuthToken();
+  if (!token) {
+    return rawUrl;
+  }
+  const sep = rawUrl.includes("?") ? "&" : "?";
+  return `${rawUrl}${sep}token=${encodeURIComponent(token)}`;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -23,12 +65,24 @@ export interface RequestOptions {
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
-  return (configured?.trim() || DEFAULT_API_BASE_URL).replace(/\/+$/, "");
+  if (configured !== undefined) {
+    const trimmed = configured.trim();
+    if (trimmed === "" || trimmed === "/") {
+      return "";
+    }
+    return trimmed.replace(/\/+$/, "");
+  }
+  return DEFAULT_API_BASE_URL;
 }
 
 function buildUrl(path: string, params?: Record<string, string | number | undefined>): string {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  const url = new URL(`${getApiBaseUrl()}${cleanPath}`);
+  const base = getApiBaseUrl();
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : DEFAULT_API_BASE_URL;
+  const url = base ? new URL(`${base}${cleanPath}`) : new URL(cleanPath, origin);
 
   if (params) {
     for (const [key, value] of Object.entries(params)) {
@@ -38,8 +92,7 @@ function buildUrl(path: string, params?: Record<string, string | number | undefi
       url.searchParams.set(key, String(value));
     }
   }
-
-  return url.toString();
+  return base ? url.toString() : `${url.pathname}${url.search}`;
 }
 
 async function requestEnvelope<T>(
@@ -49,12 +102,20 @@ async function requestEnvelope<T>(
   options?: RequestOptions,
 ): Promise<ApiSuccessResponse<T>> {
   const url = buildUrl(path, options?.params);
+  const headers: Record<string, string> = {};
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  const token = getAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
 
   let response: Response;
   try {
     response = await fetch(url, {
       method,
-      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: options?.signal,
     });
@@ -70,6 +131,11 @@ async function requestEnvelope<T>(
     parsed = (await response.json()) as ApiSuccessResponse<T> | ApiErrorResponse;
   } catch {
     parsed = null;
+  }
+
+  if (response.status === 401 && token && typeof window !== "undefined") {
+    clearAuthToken();
+    window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT));
   }
 
   if (!response.ok || !parsed || !parsed.success) {

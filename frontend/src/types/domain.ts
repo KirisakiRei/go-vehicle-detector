@@ -12,11 +12,20 @@ export interface NormalizedPoint {
   y: number;
 }
 
+export interface CountingBranch {
+  id: string;
+  label: string;
+  color: string;
+  line: [NormalizedPoint, NormalizedPoint];
+}
+
 export interface CountingZone {
   entry_line: [NormalizedPoint, NormalizedPoint];
   exit_line: [NormalizedPoint, NormalizedPoint];
   in_direction: InDirection;
   direction_mode?: DirectionMode;
+  show_lines_overlay?: boolean;
+  branches?: CountingBranch[];
 }
 
 export interface Site {
@@ -35,6 +44,7 @@ export interface Camera {
   site_uuid: string;
   name: string;
   gate_type: GateType;
+  assigned_worker?: string;
   source_rtsp_url?: string;
   rtsp_url: string;
   webrtc_url: string;
@@ -66,6 +76,8 @@ export interface CrossingEvent {
   confidence: number;
   crossed_at: string;
   snapshot_path: string | null;
+  lane_code?: string | null;
+  lane_label?: string | null;
 }
 
 export interface VehicleDirectionCount {

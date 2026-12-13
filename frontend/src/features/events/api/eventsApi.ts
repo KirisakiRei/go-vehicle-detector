@@ -1,4 +1,4 @@
-import { apiClient, getApiBaseUrl } from "../../../api/client";
+import { apiClient, getApiBaseUrl, getAuthToken } from "../../../api/client";
 import type { CrossingEvent, Direction, GateType, VehicleType } from "../../../types/domain";
 
 export interface CrossingEventsQueryParams {
@@ -67,9 +67,13 @@ export const eventsApi = {
       search.set("tz_name", tzName);
     }
 
+    const token = getAuthToken();
     const response = await fetch(
       `${getApiBaseUrl()}/api/v1/crossing-events/export?${search.toString()}`,
-      { method: "GET" },
+      {
+        method: "GET",
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      },
     );
 
     if (!response.ok) {

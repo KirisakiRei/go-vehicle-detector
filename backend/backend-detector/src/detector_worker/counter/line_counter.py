@@ -1,4 +1,4 @@
-"""Pure-logic double-line hysteresis vehicle counter with TTL anti double-count."""
+"""Pure-logic double-line and multi-branch hysteresis vehicle counter with TTL anti double-count."""
 
 from __future__ import annotations
 
@@ -8,9 +8,16 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
-from detector_worker.config.camera_schema import CameraConfig
-from detector_worker.counter.geometry import segment_intersection_t
+from detector_worker.config.camera_schema import CameraConfig, CountingBranchSchema
+from detector_worker.counter.geometry import (
+    bbox_iou,
+    point_distance,
+    point_in_polygon,
+    segment_intersection_t,
+    signed_distance_to_line,
+)
 from detector_worker.domain.types import (
+    BoundingBox,
     CrossingEvent,
     Direction,
     DirectionMode,
@@ -23,18 +30,52 @@ from detector_worker.domain.types import (
 LineLabel = Literal["entry", "exit"]
 TransitionKind = Literal["entry_to_exit", "exit_to_entry"]
 
+_LOCAL_HYSTERESIS_MARGIN = 0.025
+_LOCAL_MIN_NET_TRAVEL = 0.05
+_OUTSIDE_ORIGIN_MARGIN = 0.015
+_DEDUP_WINDOW_SECONDS = 0.75
+_DEDUP_MIN_IOU = 0.30
+_DEDUP_MAX_ANCHOR_DIST = 0.08
+
+
+def _segment_projection_u(
+    point: NormalizedPoint,
+    seg_start: NormalizedPoint,
+    seg_end: NormalizedPoint,
+) -> float:
+    dx = seg_end.x - seg_start.x
+    dy = seg_end.y - seg_start.y
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-12:
+        return 0.0
+    return ((point.x - seg_start.x) * dx + (point.y - seg_start.y) * dy) / len_sq
+
 
 @dataclass(slots=True)
 class _TrackState:
     frame_count: int
+    first_point: NormalizedPoint
     last_point: NormalizedPoint
     last_seen_monotonic: float
     first_crossed_line: LineLabel | None = None
     pending_transition: TransitionKind | None = None
+    pending_branch: CountingBranchSchema | None = None
+    origin_outside_branch: bool = False
+    local_branch_crossed: CountingBranchSchema | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _OrientedBranch:
+    branch: CountingBranchSchema
+    segment: tuple[NormalizedPoint, NormalizedPoint]
+    forward_sign: float
+
+    def oriented_distance(self, point: NormalizedPoint) -> float:
+        return signed_distance_to_line(point, self.segment[0], self.segment[1]) * self.forward_sign
 
 
 class DoubleLineCounter:
-    """Counts vehicles completing an entry_line <-> exit_line transition per camera."""
+    """Counts vehicles via double-line hysteresis or multi-branch entry + ID-switch recovery."""
 
     def __init__(
         self,
@@ -43,8 +84,22 @@ class DoubleLineCounter:
         prune_interval_seconds: float = 10.0,
     ) -> None:
         self._config = camera_config
+        self._roi_polygon = camera_config.roi_points()
         self._entry_line = camera_config.counting_zone.entry_segment()
         self._exit_line = camera_config.counting_zone.exit_segment()
+        entry_mid = NormalizedPoint(
+            x=(self._entry_line[0].x + self._entry_line[1].x) * 0.5,
+            y=(self._entry_line[0].y + self._entry_line[1].y) * 0.5,
+        )
+        oriented_branches: list[_OrientedBranch] = []
+        for branch in camera_config.counting_zone.branches:
+            seg = branch.segment()
+            entry_dist = signed_distance_to_line(entry_mid, seg[0], seg[1])
+            forward_sign = -1.0 if entry_dist >= 0.0 else 1.0
+            oriented_branches.append(
+                _OrientedBranch(branch=branch, segment=seg, forward_sign=forward_sign)
+            )
+        self._branches: tuple[_OrientedBranch, ...] = tuple(oriented_branches)
         self._in_direction = camera_config.counting_zone.in_direction
         self._direction_mode = camera_config.counting_zone.direction_mode
         self._min_track_frames = camera_config.min_track_frames
@@ -54,6 +109,7 @@ class DoubleLineCounter:
 
         self._track_states: dict[int, _TrackState] = {}
         self._counted_tracks: dict[int, float] = {}
+        self._recent_events: list[tuple[str, float, BoundingBox, NormalizedPoint]] = []
         self._last_prune_monotonic: float | None = None
 
         self.count_in: int = 0
@@ -61,6 +117,9 @@ class DoubleLineCounter:
         self.counts_by_vehicle_type: dict[str, dict[str, int]] = {
             VehicleType.FOUR_WHEELER.value: {Direction.IN.value: 0, Direction.OUT.value: 0},
             VehicleType.MOTORCYCLE.value: {Direction.IN.value: 0, Direction.OUT.value: 0},
+        }
+        self.counts_by_lane: dict[str, int] = {
+            ob.branch.id: 0 for ob in self._branches
         }
 
     @property
@@ -87,12 +146,10 @@ class DoubleLineCounter:
             event = self._process_object(obj, now_monotonic, event_time)
             if event is not None:
                 events.append(event)
-
         return events
 
     def prune_expired_tracks(self, now_monotonic: float) -> int:
         removed = 0
-
         expired_states = [
             track_id
             for track_id, state in self._track_states.items()
@@ -118,7 +175,6 @@ class DoubleLineCounter:
         if self._last_prune_monotonic is None:
             self._last_prune_monotonic = now_monotonic
             return
-
         if (now_monotonic - self._last_prune_monotonic) >= self._prune_interval_seconds:
             self.prune_expired_tracks(now_monotonic)
 
@@ -133,10 +189,13 @@ class DoubleLineCounter:
 
         state = self._track_states.get(obj.track_id)
         if state is None:
+            origin_outside = self._is_origin_outside_any_branch(obj.anchor)
             self._track_states[obj.track_id] = _TrackState(
                 frame_count=1,
+                first_point=obj.anchor,
                 last_point=obj.anchor,
                 last_seen_monotonic=now_monotonic,
+                origin_outside_branch=origin_outside,
             )
             return None
 
@@ -144,6 +203,18 @@ class DoubleLineCounter:
         state.frame_count += 1
         state.last_point = obj.anchor
         state.last_seen_monotonic = now_monotonic
+
+        # Enforce ROI cleanly without dropping tracks crossing right at the ROI edge.
+        if self._roi_polygon and not (
+            point_in_polygon(prev_point, self._roi_polygon)
+            or point_in_polygon(obj.anchor, self._roi_polygon)
+        ):
+            return None
+
+        if self._branches:
+            return self._process_multi_branch(
+                obj, state, prev_point, now_monotonic, captured_at_utc
+            )
 
         transition = self._detect_transition(state, prev_point, obj.anchor)
         if transition is not None:
@@ -162,11 +233,145 @@ class DoubleLineCounter:
             state.pending_transition = None
             return None
 
-        self._counted_tracks[obj.track_id] = now_monotonic
-        del self._track_states[obj.track_id]
+        if self._is_spatial_duplicate(direction.value, now_monotonic, obj.bbox, obj.anchor):
+            self._counted_tracks[obj.track_id] = now_monotonic
+            del self._track_states[obj.track_id]
+            return None
 
+        self._counted_tracks[obj.track_id] = now_monotonic
+        self._record_recent_event(direction.value, now_monotonic, obj.bbox, obj.anchor)
+        del self._track_states[obj.track_id]
         self._increment_counters(obj.vehicle_type, direction)
         return self._build_event(obj, direction, captured_at_utc)
+
+    def _is_origin_outside_any_branch(self, point: NormalizedPoint) -> bool:
+        for ob in self._branches:
+            u = _segment_projection_u(point, ob.segment[0], ob.segment[1])
+            if -0.25 <= u <= 1.25 and ob.oriented_distance(point) > _OUTSIDE_ORIGIN_MARGIN:
+                return True
+        return False
+
+    def _is_spatial_duplicate(
+        self,
+        lane_key: str,
+        now_monotonic: float,
+        bbox: BoundingBox,
+        anchor: NormalizedPoint,
+    ) -> bool:
+        self._recent_events = [
+            ev for ev in self._recent_events if (now_monotonic - ev[1]) <= _DEDUP_WINDOW_SECONDS
+        ]
+        for ev_lane, ev_time, ev_bbox, ev_anchor in self._recent_events:
+            if ev_lane != lane_key:
+                continue
+            if (now_monotonic - ev_time) > _DEDUP_WINDOW_SECONDS:
+                continue
+            if (
+                bbox_iou(bbox, ev_bbox) >= _DEDUP_MIN_IOU
+                and point_distance(anchor, ev_anchor) <= _DEDUP_MAX_ANCHOR_DIST
+            ):
+                return True
+        return False
+
+    def _record_recent_event(
+        self,
+        lane_key: str,
+        now_monotonic: float,
+        bbox: BoundingBox,
+        anchor: NormalizedPoint,
+    ) -> None:
+        self._recent_events.append((lane_key, now_monotonic, bbox, anchor))
+
+    def _process_multi_branch(
+        self,
+        obj: TrackedObject,
+        state: _TrackState,
+        prev_point: NormalizedPoint,
+        now_monotonic: float,
+        captured_at_utc: datetime,
+    ) -> CrossingEvent | None:
+        t_entry = segment_intersection_t(
+            prev_point,
+            obj.anchor,
+            self._entry_line[0],
+            self._entry_line[1],
+        )
+
+        earliest_forward_branch: _OrientedBranch | None = None
+        earliest_t: float | None = None
+        for ob in self._branches:
+            t_branch = segment_intersection_t(prev_point, obj.anchor, ob.segment[0], ob.segment[1])
+            if t_branch is None:
+                continue
+            prev_d = ob.oriented_distance(prev_point)
+            curr_d = ob.oriented_distance(obj.anchor)
+            if prev_d > 0.0 and curr_d < 0.0 and state.first_crossed_line != "entry":
+                # Track moved backwards from outside a branch into the interior (e.g. parked bike).
+                state.origin_outside_branch = True
+                continue
+            if curr_d >= prev_d and (earliest_t is None or t_branch < earliest_t):
+                earliest_t = t_branch
+                earliest_forward_branch = ob
+
+        if state.pending_branch is None:
+            if (
+                t_entry is not None
+                and earliest_forward_branch is not None
+                and earliest_t is not None
+            ):
+                if t_entry < earliest_t:
+                    state.first_crossed_line = "entry"
+                    state.pending_branch = earliest_forward_branch.branch
+            elif t_entry is not None:
+                state.first_crossed_line = "entry"
+            elif earliest_forward_branch is not None and state.first_crossed_line == "entry":
+                state.pending_branch = earliest_forward_branch.branch
+            elif earliest_forward_branch is not None and not state.origin_outside_branch:
+                # ID-switch recovery: track born inside the interior crossing a branch forward.
+                state.local_branch_crossed = earliest_forward_branch.branch
+
+            # Confirm local ID-switch recovery only after clearing downstream hysteresis + travel.
+            if state.pending_branch is None and state.local_branch_crossed is not None:
+                matched_ob = next(
+                    (ob for ob in self._branches if ob.branch.id == state.local_branch_crossed.id),
+                    None,
+                )
+                if matched_ob is not None:
+                    curr_d = matched_ob.oriented_distance(obj.anchor)
+                    if (
+                        curr_d >= _LOCAL_HYSTERESIS_MARGIN
+                        and point_distance(state.first_point, obj.anchor) >= _LOCAL_MIN_NET_TRAVEL
+                    ):
+                        state.pending_branch = state.local_branch_crossed
+                    elif curr_d < -_LOCAL_HYSTERESIS_MARGIN:
+                        # Backed out past the upstream margin without completing the crossing.
+                        state.local_branch_crossed = None
+
+        if state.pending_branch is None:
+            return None
+
+        if state.frame_count < self._min_track_frames:
+            return None
+
+        branch = state.pending_branch
+        if self._is_spatial_duplicate(branch.id, now_monotonic, obj.bbox, obj.anchor):
+            self._counted_tracks[obj.track_id] = now_monotonic
+            del self._track_states[obj.track_id]
+            return None
+
+        direction = Direction.IN
+        self._counted_tracks[obj.track_id] = now_monotonic
+        self._record_recent_event(branch.id, now_monotonic, obj.bbox, obj.anchor)
+        del self._track_states[obj.track_id]
+        self._increment_counters(obj.vehicle_type, direction)
+        self.counts_by_lane[branch.id] = self.counts_by_lane.get(branch.id, 0) + 1
+        return self._build_event(
+            obj,
+            direction,
+            captured_at_utc,
+            lane_code=branch.id,
+            lane_label=branch.label,
+        )
 
     def _detect_transition(
         self,
@@ -233,8 +438,14 @@ class DoubleLineCounter:
         obj: TrackedObject,
         direction: Direction,
         captured_at_utc: datetime,
+        *,
+        lane_code: str | None = None,
+        lane_label: str | None = None,
     ) -> CrossingEvent:
-        crossed_at = captured_at_utc.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        crossed_at = captured_at_utc.astimezone(UTC).isoformat(timespec="milliseconds").replace(
+            "+00:00",
+            "Z",
+        )
         return CrossingEvent(
             event_id=str(uuid4()),
             site_id=self._config.site_id,
@@ -246,4 +457,6 @@ class DoubleLineCounter:
             confidence=obj.confidence,
             crossed_at=crossed_at,
             snapshot_path=None,
+            lane_code=lane_code,
+            lane_label=lane_label,
         )

@@ -87,14 +87,17 @@ export function DashboardPage() {
   }, [summaryQuery.data?.camera_breakdown, gateFilter]);
 
   const spotlightCameras = useMemo<MonitorRailCamera[]>(() => {
-    const webrtcByCameraId = new Map<string, string>();
-    for (const cam of camerasQuery.data?.items ?? []) {
-      webrtcByCameraId.set(cam.camera_id, cam.webrtc_url);
-    }
-    return filteredCameras.map((cam) => ({
-      ...cam,
-      webrtc_url: webrtcByCameraId.get(cam.camera_id) ?? "",
-    }));
+    const detailsByCameraId = new Map(
+      (camerasQuery.data?.items ?? []).map((cam) => [cam.camera_id, cam]),
+    );
+    return filteredCameras.map((cam) => {
+      const detail = detailsByCameraId.get(cam.camera_id);
+      return {
+        ...cam,
+        webrtc_url: detail?.webrtc_url ?? "",
+        counting_zone: detail?.counting_zone,
+      };
+    });
   }, [filteredCameras, camerasQuery.data?.items]);
 
   const activeCameraId = useMemo(() => {

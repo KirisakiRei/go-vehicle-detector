@@ -19,6 +19,8 @@ type CrossingEvent struct {
 	Confidence   float64   `gorm:"not null"`
 	CrossedAt    time.Time `gorm:"index;not null"`
 	SnapshotPath *string   `gorm:"type:text"`
+	LaneCode     *string   `gorm:"type:varchar(64)"`
+	LaneLabel    *string   `gorm:"type:varchar(120)"`
 	CreatedAt    time.Time `gorm:"not null"`
 }
 

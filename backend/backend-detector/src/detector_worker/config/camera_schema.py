@@ -21,11 +21,36 @@ class NormalizedPointSchema(BaseModel):
         return NormalizedPoint(x=self.x, y=self.y)
 
 
+class CountingBranchSchema(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=120)
+    color: str = Field(default="#10b981", max_length=32)
+    line: tuple[NormalizedPointSchema, NormalizedPointSchema]
+
+    @field_validator("line")
+    @classmethod
+    def validate_non_degenerate_branch(
+        cls,
+        line: tuple[NormalizedPointSchema, NormalizedPointSchema],
+    ) -> tuple[NormalizedPointSchema, NormalizedPointSchema]:
+        start, end = line
+        dx = end.x - start.x
+        dy = end.y - start.y
+        if (dx * dx + dy * dy) < _MIN_SEGMENT_LENGTH_SQ:
+            raise ValueError("branch virtual line endpoints must not coincide")
+        return line
+
+    def segment(self) -> tuple[NormalizedPoint, NormalizedPoint]:
+        return (self.line[0].to_domain(), self.line[1].to_domain())
+
+
 class CountingZoneSchema(BaseModel):
     entry_line: tuple[NormalizedPointSchema, NormalizedPointSchema]
     exit_line: tuple[NormalizedPointSchema, NormalizedPointSchema]
     in_direction: InDirection = InDirection.ENTRY_TO_EXIT
     direction_mode: DirectionMode = DirectionMode.BOTH
+    show_lines_overlay: bool = True
+    branches: list[CountingBranchSchema] = Field(default_factory=list)
 
     @field_validator("entry_line", "exit_line")
     @classmethod
@@ -40,6 +65,15 @@ class CountingZoneSchema(BaseModel):
             raise ValueError("virtual line endpoints must not coincide")
         return line
 
+    @model_validator(mode="after")
+    def validate_unique_branch_ids(self) -> CountingZoneSchema:
+        seen: set[str] = set()
+        for branch in self.branches:
+            if branch.id in seen:
+                raise ValueError(f"duplicate branch id in counting_zone: {branch.id}")
+            seen.add(branch.id)
+        return self
+
     def entry_segment(self) -> tuple[NormalizedPoint, NormalizedPoint]:
         return (self.entry_line[0].to_domain(), self.entry_line[1].to_domain())
 
@@ -52,6 +86,7 @@ class CameraConfig(BaseModel):
     site_id: str = Field(min_length=1)
     config_version: int = Field(default=1, ge=1)
     gate_type: GateType
+    assigned_worker: str = Field(default="")
     rtsp_url: str | None = Field(default=None)
     target_fps: float = Field(default=12.0, gt=0.0, le=60.0)
     confidence_threshold: float = Field(default=0.35, gt=0.0, lt=1.0)
@@ -97,7 +132,6 @@ class CamerasFileConfig(BaseModel):
 def load_cameras_config(path: Path) -> CamerasFileConfig:
     if not path.exists():
         raise ConfigurationError(f"configuration file does not exist: {path}")
-
     try:
         raw_content = path.read_text(encoding="utf-8")
         raw_data = yaml.safe_load(raw_content)

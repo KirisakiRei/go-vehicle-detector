@@ -15,14 +15,15 @@ import (
 )
 
 type CameraListFilter struct {
-	SiteID   *uuid.UUID
-	GateType string
-	Status   string
-	Search   string
-	SortBy   string
-	Order    string
-	Offset   int
-	Limit    int
+	SiteID         *uuid.UUID
+	GateType       string
+	Status         string
+	AssignedWorker string
+	Search         string
+	SortBy         string
+	Order          string
+	Offset         int
+	Limit          int
 }
 
 type CameraHeartbeatUpdate struct {
@@ -102,6 +103,9 @@ func (r *gormCameraRepository) List(ctx context.Context, filter CameraListFilter
 	}
 	if filter.Status != "" {
 		base = base.Where("status = ?", filter.Status)
+	}
+	if worker := strings.TrimSpace(filter.AssignedWorker); worker != "" {
+		base = base.Where("assigned_worker = ?", worker)
 	}
 	if search := strings.TrimSpace(filter.Search); search != "" {
 		pattern := "%" + search + "%"

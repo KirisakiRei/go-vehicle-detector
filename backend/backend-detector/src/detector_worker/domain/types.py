@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -60,10 +60,19 @@ class BoundingBox:
     y2: float
 
     def bottom_center_normalized(self, frame_width: int, frame_height: int) -> NormalizedPoint:
+        return self.lower_center_normalized(frame_width, frame_height, vertical_ratio=1.0)
+
+    def lower_center_normalized(
+        self,
+        frame_width: int,
+        frame_height: int,
+        *,
+        vertical_ratio: float = 0.88,
+    ) -> NormalizedPoint:
         if frame_width <= 0 or frame_height <= 0:
             raise ValueError("frame_width and frame_height must be positive")
         cx = ((self.x1 + self.x2) * 0.5) / frame_width
-        cy = self.y2 / frame_height
+        cy = (self.y1 + (self.y2 - self.y1) * vertical_ratio) / frame_height
         return NormalizedPoint(
             x=min(1.0, max(0.0, cx)),
             y=min(1.0, max(0.0, cy)),
@@ -98,9 +107,12 @@ class CrossingEvent:
     confidence: float
     crossed_at: str
     snapshot_path: str | None = None
+    lane_code: str | None = None
+    lane_label: str | None = None
+    video_timestamp_seconds: float | None = None
 
     def to_payload(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "event_id": self.event_id,
             "site_id": self.site_id,
             "camera_id": self.camera_id,
@@ -112,6 +124,13 @@ class CrossingEvent:
             "crossed_at": self.crossed_at,
             "snapshot_path": self.snapshot_path,
         }
+        if self.lane_code is not None:
+            payload["lane_code"] = self.lane_code
+        if self.lane_label is not None:
+            payload["lane_label"] = self.lane_label
+        if self.video_timestamp_seconds is not None:
+            payload["video_timestamp_seconds"] = round(self.video_timestamp_seconds, 2)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,3 +159,4 @@ class CountingSummary:
     count_out: int
     counts_by_vehicle_type: dict[str, dict[str, int]]
     events: tuple[CrossingEvent, ...]
+    counts_by_lane: dict[str, int] = field(default_factory=dict)

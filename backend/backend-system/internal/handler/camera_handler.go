@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"go-detector/backend-system/internal/dto"
+	"go-detector/backend-system/internal/monitoring"
 	"go-detector/backend-system/internal/realtime"
 	"go-detector/backend-system/internal/relay"
 	"go-detector/backend-system/internal/service"
@@ -16,6 +17,7 @@ import (
 type CameraHandler struct {
 	svc         service.CameraService
 	broadcaster realtime.Broadcaster
+	metrics     *monitoring.Collector
 }
 
 func NewCameraHandler(svc service.CameraService) *CameraHandler {
@@ -24,6 +26,11 @@ func NewCameraHandler(svc service.CameraService) *CameraHandler {
 
 func (h *CameraHandler) WithBroadcaster(broadcaster realtime.Broadcaster) *CameraHandler {
 	h.broadcaster = broadcaster
+	return h
+}
+
+func (h *CameraHandler) WithMetricsCollector(collector *monitoring.Collector) *CameraHandler {
+	h.metrics = collector
 	return h
 }
 
@@ -119,6 +126,33 @@ func (h *CameraHandler) Heartbeat(c *gin.Context) {
 	if err != nil {
 		httpx.HandleError(c, err)
 		return
+	}
+
+	if h.metrics != nil {
+		entry := monitoring.WorkerTelemetry{
+			WorkerID:      req.WorkerID,
+			LastSeenAt:    time.Now().UTC(),
+			ActiveCameras: len(req.Cameras),
+		}
+		var totalFPS float64
+		for _, cam := range req.Cameras {
+			totalFPS += cam.EffectiveFPS
+		}
+		entry.TotalEffectiveFPS = totalFPS
+		if req.Metrics != nil {
+			if req.Metrics.ActiveCameras > 0 {
+				entry.ActiveCameras = req.Metrics.ActiveCameras
+			}
+			if req.Metrics.TotalEffectiveFPS > 0 {
+				entry.TotalEffectiveFPS = req.Metrics.TotalEffectiveFPS
+			}
+			entry.GPUName = req.Metrics.GPUName
+			entry.GPUUtilPct = req.Metrics.GPUUtilPct
+			entry.VRAMUsedMB = req.Metrics.VRAMUsedMB
+			entry.VRAMTotalMB = req.Metrics.VRAMTotalMB
+			entry.GPUTempC = req.Metrics.GPUTempC
+		}
+		h.metrics.RecordWorker(entry)
 	}
 
 	if h.broadcaster != nil {

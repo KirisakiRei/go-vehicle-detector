@@ -11,7 +11,7 @@ COCO_CLASS_BUS = 5
 COCO_CLASS_TRUCK = 7
 
 FOUR_WHEELER_COCO_IDS = frozenset({COCO_CLASS_CAR, COCO_CLASS_BUS, COCO_CLASS_TRUCK})
-FOUR_WHEELER_COCO_NAMES = frozenset({"car", "bus", "truck"})
+FOUR_WHEELER_COCO_NAMES = frozenset({"car", "bus", "truck", "four_wheeler"})
 
 
 def allowed_coco_class_ids(gate_type: GateType) -> list[int]:

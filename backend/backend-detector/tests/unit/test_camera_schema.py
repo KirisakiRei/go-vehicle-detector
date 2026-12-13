@@ -11,6 +11,7 @@ from detector_worker.config.camera_schema import (
     NormalizedPointSchema,
     load_cameras_config,
 )
+from detector_worker.config.settings import WorkerSettings
 from detector_worker.domain.errors import ConfigurationError
 from detector_worker.domain.types import GateType
 from detector_worker.observability.logging import mask_rtsp_credentials
@@ -76,3 +77,22 @@ def test_mask_rtsp_credentials_hides_username_and_password() -> None:
     assert "SuperSecret123" not in masked
     assert masked == "rtsp://***:***@192.168.1.20:554/stream1"
     assert mask_rtsp_credentials("rtsp://mediamtx:8554/cam-1") == "rtsp://mediamtx:8554/cam-1"
+
+
+def test_resolve_model_path_prefers_universal_for_all_gates(tmp_path: Path) -> None:
+    universal = tmp_path / "yolo26s-gate-universal.pt"
+    universal.write_bytes(b"weights")
+    settings = WorkerSettings(
+        detector_model_path="yolo26s.pt",
+        detector_universal_model_path=str(universal),
+    )
+
+    for gate in (GateType.FOUR_WHEELER, GateType.MOTORCYCLE, GateType.MIXED, None):
+        assert settings.resolve_model_path(gate) == str(universal)
+    assert settings.resolve_model_path(GateType.MOTORCYCLE, "custom.pt") == "custom.pt"
+
+    fallback = WorkerSettings(
+        detector_model_path="yolo26s.pt",
+        detector_universal_model_path=str(tmp_path / "missing.pt"),
+    )
+    assert fallback.resolve_model_path(GateType.MOTORCYCLE) == "yolo26s.pt"

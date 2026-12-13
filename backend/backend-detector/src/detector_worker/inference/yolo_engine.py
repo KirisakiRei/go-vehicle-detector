@@ -14,6 +14,7 @@ from detector_worker.domain.types import BoundingBox, Detection, GateType
 from detector_worker.inference.class_normalizer import (
     allowed_coco_class_ids,
     normalize_coco_class_id,
+    normalize_coco_class_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,18 +44,30 @@ class YoloDetectionEngine:
             ) from exc
 
         self._device = self._resolve_device(device, torch.cuda.is_available())
+        self._is_tensorrt = model_path.strip().lower().endswith(".engine")
         self._use_fp16 = bool(use_fp16 and self._device.startswith("cuda"))
-        default_cfg: dict[str, Any] = getattr(ultralytics_cfg, "DEFAULT_CFG_DICT", {})
-        self._precision_kwargs: dict[str, Any] = (
-            {"quantize": "fp16" if self._use_fp16 else None}
-            if "quantize" in default_cfg
-            else {"half": self._use_fp16}
-        )
+        if self._is_tensorrt:
+            # TensorRT engines bake precision into the compiled plan; avoid redundant kwargs.
+            self._precision_kwargs: dict[str, Any] = {}
+        else:
+            default_cfg: dict[str, Any] = getattr(ultralytics_cfg, "DEFAULT_CFG_DICT", {})
+            self._precision_kwargs = (
+                {"quantize": "fp16" if self._use_fp16 else None}
+                if "quantize" in default_cfg
+                else {"half": self._use_fp16}
+            )
 
         try:
             self._model: Any = YOLO(model_path)
         except Exception as exc:
             raise InferenceError(f"failed to load YOLO model '{model_path}': {exc}") from exc
+
+        raw_names = getattr(self._model, "names", None)
+        self._model_names: dict[int, str] = (
+            {int(k): str(v) for k, v in raw_names.items()}
+            if isinstance(raw_names, dict)
+            else {}
+        )
 
         logger.info(
             "detector model loaded",
@@ -100,8 +113,10 @@ class YoloDetectionEngine:
             raise ValueError("frames, gate_types, and confidence_thresholds must align in length")
 
         union_classes = sorted(
-            {cls_id for gate in gate_types for cls_id in allowed_coco_class_ids(gate)}
+            {cls_id for gate in gate_types for cls_id in self._allowed_class_ids(gate)}
         )
+        if not union_classes:
+            return [[] for _ in frames]
         # Keep low-confidence detections down to low_conf_threshold so ByteTrack Stage 2
         # can preserve active tracks during brief occlusions without spawning new tracks.
         min_conf = min(min(confidence_thresholds), low_conf_threshold)
@@ -125,15 +140,31 @@ class YoloDetectionEngine:
         ):
             effective_floor = min(threshold, low_conf_threshold)
             batch_detections.append(
-                self._extract_normalized_detections(result, gate_type, effective_floor)
+                self._extract_normalized_detections(
+                    result,
+                    gate_type,
+                    effective_floor,
+                    model_names=self._model_names,
+                )
             )
         return batch_detections
+
+    def _allowed_class_ids(self, gate_type: GateType) -> list[int]:
+        if not self._model_names:
+            return allowed_coco_class_ids(gate_type)
+        return [
+            cls_id
+            for cls_id, cls_name in self._model_names.items()
+            if normalize_coco_class_name(cls_name, gate_type) is not None
+        ]
 
     @staticmethod
     def _extract_normalized_detections(
         result: object,
         gate_type: GateType,
         confidence_threshold: float,
+        *,
+        model_names: dict[int, str] | None = None,
     ) -> list[Detection]:
         boxes = getattr(result, "boxes", None)
         if boxes is None or len(boxes) == 0:
@@ -149,7 +180,11 @@ class YoloDetectionEngine:
             if confidence < confidence_threshold:
                 continue
 
-            vehicle_type = normalize_coco_class_id(int(cls_val), gate_type)
+            cls_id = int(cls_val)
+            if model_names and cls_id in model_names:
+                vehicle_type = normalize_coco_class_name(model_names[cls_id], gate_type)
+            else:
+                vehicle_type = normalize_coco_class_id(cls_id, gate_type)
             if vehicle_type is None:
                 continue
 

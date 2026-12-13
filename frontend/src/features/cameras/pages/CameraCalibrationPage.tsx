@@ -14,6 +14,7 @@ import type {
   GateType,
   NormalizedPoint,
 } from "../../../types/domain";
+import { BranchListEditor } from "../components/BranchListEditor";
 import { CameraStatusBadge } from "../components/CameraStatusBadge";
 import { LineZoneCanvasEditor } from "../components/LineZoneCanvasEditor";
 import { useCameraDetail, useUpdateCameraConfig } from "../hooks/useCameras";
@@ -38,10 +39,12 @@ function CalibrationWorkspace({ camera }: { camera: Camera }) {
   const [countingZone, setCountingZone] = useState<CountingZone>(() => ({
     ...camera.counting_zone,
     direction_mode: resolveDirectionMode(camera.counting_zone),
+    show_lines_overlay: camera.counting_zone.show_lines_overlay ?? true,
   }));
   const [validationError, setValidationError] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const directionMode = resolveDirectionMode(countingZone);
+  const showLinesOverlay = countingZone.show_lines_overlay ?? true;
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setValidationError(null);
@@ -71,6 +74,7 @@ function CalibrationWorkspace({ camera }: { camera: Camera }) {
         counting_zone: {
           ...countingZone,
           direction_mode: directionMode,
+          show_lines_overlay: showLinesOverlay,
         },
       },
       {
@@ -156,25 +160,63 @@ function CalibrationWorkspace({ camera }: { camera: Camera }) {
             </select>
           </div>
 
-          <div>
-            <label htmlFor="cal-direction-mode" className="ll-label">
-              Lane Direction
-            </label>
-            <select
-              id="cal-direction-mode"
-              value={directionMode}
-              onChange={(e) =>
+          <BranchListEditor countingZone={countingZone} onChangeZone={setCountingZone} />
+
+          {!(countingZone.branches && countingZone.branches.length > 0) && (
+            <div>
+              <label htmlFor="cal-direction-mode" className="ll-label">
+                Lane Direction
+              </label>
+              <select
+                id="cal-direction-mode"
+                value={directionMode}
+                onChange={(e) =>
+                  setCountingZone((prev) => ({
+                    ...prev,
+                    direction_mode: e.target.value as DirectionMode,
+                  }))
+                }
+                className="ll-input mt-1.5"
+              >
+                <option value="in">Entry Only</option>
+                <option value="out">Exit Only</option>
+                <option value="both">Two-Way</option>
+              </select>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-card)] bg-[var(--surface-input)] px-3.5 py-2.5">
+            <div className="min-w-0">
+              <label
+                htmlFor="cal-show-lines"
+                className="block cursor-pointer text-xs font-semibold text-[var(--ink-primary)]"
+              >
+                Show counting lines
+              </label>
+              <p className="text-[11px] text-[var(--ink-muted)]">Dashboard &amp; Live Monitor</p>
+            </div>
+            <button
+              id="cal-show-lines"
+              type="button"
+              role="switch"
+              aria-checked={showLinesOverlay}
+              onClick={() =>
                 setCountingZone((prev) => ({
                   ...prev,
-                  direction_mode: e.target.value as DirectionMode,
+                  show_lines_overlay: !(prev.show_lines_overlay ?? true),
                 }))
               }
-              className="ll-input mt-1.5"
+              className={cn(
+                "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--navy)]",
+                showLinesOverlay ? "bg-[var(--navy)]" : "bg-[var(--border-card)]",
+              )}
             >
-              <option value="in">Entry Only</option>
-              <option value="out">Exit Only</option>
-              <option value="both">Two-Way</option>
-            </select>
+              <span
+                className={cn(
+                  "inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 ease-[var(--ease-out-expo)]",
+                  showLinesOverlay ? "translate-x-[18px]" : "translate-x-[3px]",
+                )}
+              />
+            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

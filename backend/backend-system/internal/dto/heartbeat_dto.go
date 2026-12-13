@@ -4,9 +4,20 @@ import "time"
 
 // WorkerHeartbeatRequest matches root AGENTS.md Section 4.D.
 type WorkerHeartbeatRequest struct {
-	WorkerID   string                `json:"worker_id" binding:"required,min=1,max=120"`
-	ReportedAt string                `json:"reported_at" binding:"required"`
-	Cameras    []CameraHeartbeatItem `json:"cameras" binding:"required,min=1,dive"`
+	WorkerID   string                  `json:"worker_id" binding:"required,min=1,max=120"`
+	ReportedAt string                  `json:"reported_at" binding:"required"`
+	Cameras    []CameraHeartbeatItem   `json:"cameras" binding:"required,min=1,dive"`
+	Metrics    *WorkerSystemMetricsDTO `json:"metrics,omitempty"`
+}
+
+type WorkerSystemMetricsDTO struct {
+	ActiveCameras     int      `json:"active_cameras"`
+	TotalEffectiveFPS float64  `json:"total_effective_fps"`
+	GPUName           string   `json:"gpu_name,omitempty"`
+	GPUUtilPct        *float64 `json:"gpu_util_pct,omitempty"`
+	VRAMUsedMB        *float64 `json:"vram_used_mb,omitempty"`
+	VRAMTotalMB       *float64 `json:"vram_total_mb,omitempty"`
+	GPUTempC          *float64 `json:"gpu_temp_c,omitempty"`
 }
 
 type CameraHeartbeatItem struct {

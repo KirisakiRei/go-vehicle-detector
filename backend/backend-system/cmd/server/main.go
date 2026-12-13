@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"go-detector/backend-system/internal/attestation"
 	"go-detector/backend-system/internal/config"
 	"go-detector/backend-system/internal/router"
+	"go-detector/backend-system/internal/storage"
 	"go-detector/backend-system/pkg/logx"
 )
 
@@ -21,6 +24,17 @@ func main() {
 	}
 
 	logger := logx.NewLogger(cfg.AppEnv)
+	nodeID := attestation.ComputeFingerprint(cfg.NodeHardwareID)
+	if err := attestation.Verify(
+		cfg.NodeVerifyPubKey,
+		cfg.NodeSignature,
+		cfg.NodeSignatureFile,
+		nodeID,
+		time.Now().UTC(),
+	); err != nil {
+		logger.Error("runtime environment verification failed", "error", err)
+		os.Exit(1)
+	}
 
 	db, err := config.OpenDatabase(cfg)
 	if err != nil {
@@ -49,11 +63,26 @@ func main() {
 		"ALTER TABLE sites DROP CONSTRAINT IF EXISTS sites_code_key",
 		"DROP INDEX IF EXISTS idx_sites_code",
 		"CREATE UNIQUE INDEX IF NOT EXISTS uq_sites_code_active ON sites (code) WHERE deleted_at IS NULL",
+		"ALTER TABLE crossing_events ADD COLUMN IF NOT EXISTS lane_code VARCHAR(64) NULL",
+		"ALTER TABLE crossing_events ADD COLUMN IF NOT EXISTS lane_label VARCHAR(120) NULL",
+		"ALTER TABLE cameras ADD COLUMN IF NOT EXISTS assigned_worker VARCHAR(64) NOT NULL DEFAULT ''",
+		"CREATE INDEX IF NOT EXISTS idx_cameras_assigned_worker ON cameras (assigned_worker)",
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
 			logger.Warn("ensure partial unique code index failed", "statement", stmt, "error", err)
 		}
 	}
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+	storage.StartRetentionCleaner(
+		bgCtx,
+		logger,
+		cfg.SnapshotsDir,
+		cfg.SnapshotRetentionDays,
+		filepath.Join(cfg.LabDataDir, "runs"),
+		cfg.LabRunRetentionDays,
+	)
 
 	engine := router.New(cfg, db, logger)
 	srv := &http.Server{
@@ -81,6 +110,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	bgCancel()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

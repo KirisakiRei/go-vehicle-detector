@@ -30,6 +30,7 @@ class HttpBackendSink:
         backend_base_url: str,
         outbox_path: Path,
         *,
+        api_key: str | None = None,
         request_timeout_seconds: float = 5.0,
         poll_interval_seconds: float = 0.5,
         retry_backoff_seconds: float = 2.0,
@@ -38,8 +39,10 @@ class HttpBackendSink:
     ) -> None:
         self._base_url = backend_base_url.rstrip("/")
         self._outbox = SqliteEventOutbox(outbox_path)
+        headers = {"X-Worker-Key": api_key.strip()} if api_key and api_key.strip() else None
         self._client = httpx.Client(
             base_url=self._base_url,
+            headers=headers,
             timeout=request_timeout_seconds,
             transport=transport,
         )
@@ -147,11 +150,14 @@ class BackendApiClient:
         self,
         backend_base_url: str,
         *,
+        api_key: str | None = None,
         request_timeout_seconds: float = 5.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        headers = {"X-Worker-Key": api_key.strip()} if api_key and api_key.strip() else None
         self._client = httpx.Client(
             base_url=backend_base_url.rstrip("/"),
+            headers=headers,
             timeout=request_timeout_seconds,
             transport=transport,
         )
@@ -193,12 +199,15 @@ class BackendApiClient:
         self,
         worker_id: str,
         cameras: Sequence[Mapping[str, Any]],
+        metrics: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        payload = {
+        payload: dict[str, Any] = {
             "worker_id": worker_id,
             "reported_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "cameras": list(cameras),
         }
+        if metrics:
+            payload["metrics"] = dict(metrics)
         response = self._client.post("/api/v1/workers/heartbeat", json=payload)
         response.raise_for_status()
         body = response.json()
