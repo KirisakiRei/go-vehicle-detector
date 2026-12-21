@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS crossing_events;
+DROP TABLE IF EXISTS cameras;
+DROP TABLE IF EXISTS sites;

@@ -1,0 +1,29 @@
+# Staging MediaMTX Relay Config for Docker Desktop (Windows + WSL2)
+# Camera RTSP paths are registered dynamically by backend-system via API (:9997).
+
+logLevel: info
+logDestinations: [stdout]
+
+api: yes
+apiAddress: :9997
+
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcAllowOrigin: '*'
+webrtcAdditionalHosts: ['127.0.0.1']
+
+rtmp: no
+hls: no
+srt: no
+
+pathDefaults:
+  rtspTransport: tcp
+  sourceOnDemand: no
+
+paths:
+  all_others:

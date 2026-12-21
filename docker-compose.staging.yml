@@ -1,0 +1,36 @@
+# Staging override for Windows + Docker Desktop (WSL2) + NVIDIA GPU.
+# Keeps docker-compose.prod.yml untouched so Linux production deploys cleanly.
+#
+# Run:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml --env-file .env.staging up -d --build
+
+services:
+  postgres:
+    volumes: !override
+      - postgres_staging_data:/var/lib/postgresql/data
+
+  db-backup:
+    volumes: !override
+      - ./deploy/backup/backup-db.sh:/scripts/backup-db.sh:ro
+      - ./runtime-data/staging/backups/db:/backups
+
+  backend-system:
+    environment:
+      RAW_FOOTAGE_DIR: /app/raw-footage
+    volumes: !override
+      - ./backend/backend-system/uploads/snapshots:/app/uploads/snapshots
+      - ./backend/backend-system/uploads/lab:/app/uploads/lab
+      - ./raw-footage:/app/raw-footage:ro
+
+  mediamtx:
+    volumes: !override
+      - ./mediamtx/mediamtx.staging.yml:/mediamtx.yml:ro
+
+  detector-worker:
+    volumes: !override
+      - ./runtime-data/models:/app/models:ro
+      - ./backend/backend-system/uploads/snapshots:/app/snapshots
+      - ./runtime-data/staging/outbox:/app/data/outbox
+
+volumes:
+  postgres_staging_data:

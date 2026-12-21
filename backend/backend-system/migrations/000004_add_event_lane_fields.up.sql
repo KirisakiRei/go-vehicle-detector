@@ -1,0 +1,3 @@
+ALTER TABLE crossing_events
+    ADD COLUMN IF NOT EXISTS lane_code VARCHAR(64) NULL,
+    ADD COLUMN IF NOT EXISTS lane_label VARCHAR(120) NULL;

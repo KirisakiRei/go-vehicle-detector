@@ -1,0 +1,208 @@
+name: go-detector
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    init: true
+    environment:
+      POSTGRES_USER: ${DB_USER:-go_detector}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.prod}
+      POSTGRES_DB: ${DB_NAME:-go_detector}
+      TZ: ${TZ:-Asia/Jakarta}
+    volumes:
+      - ${HOST_DATA_DIR:-/data/go-detector}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    logging: *default-logging
+
+  db-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${DB_USER:-go_detector}
+      PGPASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.prod}
+      PGDATABASE: ${DB_NAME:-go_detector}
+      TZ: ${TZ:-Asia/Jakarta}
+      BACKUP_DIR: /backups
+      BACKUP_AT_HOUR: ${BACKUP_AT_HOUR:-02}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_ON_START: ${BACKUP_ON_START:-false}
+    volumes:
+      - ./deploy/backup/backup-db.sh:/scripts/backup-db.sh:ro
+      - ${HOST_DATA_DIR:-/data/go-detector}/backups/db:/backups
+    entrypoint: ["/bin/sh", "/scripts/backup-db.sh"]
+    logging: *default-logging
+
+  migrate:
+    build:
+      context: ./backend/backend-system
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:-go_detector}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.prod}
+      DB_NAME: ${DB_NAME:-go_detector}
+      DB_SSLMODE: disable
+      DB_TIMEZONE: UTC
+    entrypoint: ["/app/migrate", "up"]
+    logging: *default-logging
+
+  backend-system:
+    build:
+      context: ./backend/backend-system
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mediamtx:
+        condition: service_started
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      TZ: ${TZ:-Asia/Jakarta}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER:-go_detector}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env.prod}
+      DB_NAME: ${DB_NAME:-go_detector}
+      DB_SSLMODE: disable
+      DB_TIMEZONE: UTC
+      MEDIAMTX_API_URL: http://mediamtx:9997
+      MEDIAMTX_RTSP_BASE: rtsp://mediamtx:8554
+      MEDIAMTX_WEBRTC_BASE: ${MEDIAMTX_PUBLIC_WEBRTC_BASE:-http://localhost:8889}
+      SNAPSHOTS_DIR: /app/uploads/snapshots
+      LAB_DATA_DIR: /app/uploads/lab
+      LAB_MAX_CONCURRENT_RUNS: ${LAB_MAX_CONCURRENT_RUNS:-1}
+      SNAPSHOT_RETENTION_DAYS: ${SNAPSHOT_RETENTION_DAYS:-30}
+      LAB_RUN_RETENTION_DAYS: ${LAB_RUN_RETENTION_DAYS:-14}
+      WORKER_API_KEY: ${WORKER_API_KEY:-}
+      DASHBOARD_AUTH_SECRET: ${DASHBOARD_AUTH_SECRET:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      NODE_VERIFY_PUBKEY: ${NODE_VERIFY_PUBKEY:-}
+      NODE_SIGNATURE: ${NODE_SIGNATURE:-}
+      NODE_SIGNATURE_FILE: ${NODE_SIGNATURE_FILE:-/etc/go-detector/node.sig}
+    volumes:
+      # Host bind mount outside Docker for snapshots & lab artifacts (UID/GID 1000:1000).
+      - ${HOST_DATA_DIR:-/data/go-detector}/snapshots:/app/uploads/snapshots
+      - ${HOST_DATA_DIR:-/data/go-detector}/lab:/app/uploads/lab
+      # Read-only Linux host identity for optional Ed25519 runtime node attestation.
+      - /etc/machine-id:/etc/machine-id:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.11.3
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+    ports:
+      - "${MEDIAMTX_RTSP_PORT:-8554}:8554/tcp"
+      - "${MEDIAMTX_WEBRTC_PORT:-8889}:8889/tcp"
+      - "${MEDIAMTX_WEBRTC_UDP_PORT:-8189}:8189/udp"
+    volumes:
+      - ./mediamtx/mediamtx.prod.yml:/mediamtx.yml:ro
+    logging: *default-logging
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /
+    restart: unless-stopped
+    init: true
+    depends_on:
+      backend-system:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging: *default-logging
+
+  detector-worker:
+    # Standalone AGPL-3.0 worker repository (https://github.com/KirisakiRei/vehicle-detector-worker).
+    image: ${DETECTOR_WORKER_IMAGE:-vehicle-detector-worker:latest}
+    build:
+      context: ${DETECTOR_WORKER_CONTEXT:-../vehicle-detector-worker}
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    depends_on:
+      backend-system:
+        condition: service_healthy
+      mediamtx:
+        condition: service_started
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
+      WORKER_ID: ${WORKER_ID:-worker-gpu-01}
+      WORKER_API_KEY: ${WORKER_API_KEY:-}
+      DETECTOR_UNIVERSAL_MODEL_PATH: /app/models/${DETECTOR_MODEL_FILENAME:-yolo26s-gate-universal.pt}
+      DETECTOR_MODEL_PATH: /app/models/${DETECTOR_FALLBACK_MODEL_FILENAME:-yolo26s.pt}
+      DETECTOR_DEVICE: ${DETECTOR_DEVICE:-cuda:0}
+      DETECTOR_USE_FP16: ${DETECTOR_USE_FP16:-true}
+      DETECTOR_IMG_SIZE: ${DETECTOR_IMG_SIZE:-960}
+      DETECTOR_MAX_BATCH_SIZE: ${DETECTOR_MAX_BATCH_SIZE:-8}
+      LOG_LEVEL: ${DETECTOR_LOG_LEVEL:-INFO}
+    volumes:
+      # Keep weights/TensorRT engines on the host so model updates do not require image rebuilds.
+      - ${HOST_MODELS_DIR:-./runtime-data/models}:/app/models:ro
+      - ${HOST_DATA_DIR:-/data/go-detector}/snapshots:/app/snapshots
+      - ${HOST_DATA_DIR:-/data/go-detector}/outbox:/app/data/outbox
+    command:
+      - run-rtsp
+      - --backend-url=http://backend-system:8080
+      - --worker-id=${WORKER_ID:-worker-gpu-01}
+      - --snapshots-dir=/app/snapshots
+      - --outbox-path=/app/data/outbox/events.sqlite
+      - --heartbeat-interval=${WORKER_HEARTBEAT_INTERVAL:-30}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    logging: *default-logging
+    # For 24-32 cameras split across 2 workers, duplicate this service as detector-worker-2
+    # with its own outbox subdir and add: --shard-index=0 --shard-total=2 (and 1 / 2).

@@ -1,0 +1,2 @@
+ALTER TABLE cameras
+ADD COLUMN IF NOT EXISTS source_rtsp_url TEXT NOT NULL DEFAULT '';

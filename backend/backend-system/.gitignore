@@ -1,0 +1,6 @@
+.env
+bin/
+uploads/
+*.exe
+*.out
+coverage.txt

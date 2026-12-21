@@ -1,0 +1,281 @@
+/* hallmark v2.0.0 | theme: light-luxury-navy-gold (by request) | genre: modern-minimal | scope: app */
+/* critique: Light Luxury (#152850 & #C9A25F) operational console with slim curved rail, warm hairline cards, and 100% live Go-Detector telemetry */
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --font-sans:
+      "Plus Jakarta Sans",
+      Inter,
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      sans-serif;
+
+    /* Light Luxury Core Surfaces */
+    --surface-canvas: #f5f7fb;
+    --surface-card: #ffffff;
+    --surface-sand: #f5efe4;
+    --surface-sand-hover: #ebe2d2;
+    --surface-input: #faf7f1;
+
+    /* Warm Gold-Tinted Borders */
+    --border-card: #eae1d0;
+    --border-subtle: rgba(201, 162, 95, 0.22);
+    --border-strong: #dfd2b8;
+    --border-sand: #e2d5bc;
+
+    /* Typography Hierarchy */
+    --ink-primary: #152850;
+    --ink-secondary: #64748b;
+    --ink-muted: #94a3b8;
+
+    /* Brand & Status Accents */
+    --navy: #152850;
+    --navy-hover: #1d366b;
+    --navy-soft: #223d75;
+    --gold: #c9a25f;
+    --gold-hover: #b68f4c;
+    --gold-soft: #fbf5e4;
+
+    --emerald: #0f9d75;
+    --emerald-soft: #e7faf3;
+    --amber: #c9821e;
+    --amber-soft: #fff8e5;
+    --reconnecting: #9c7a1f;
+    --reconnecting-soft: #fbf5e4;
+    --crimson: #d92323;
+    --crimson-soft: #fef0f0;
+    --sky: #0284c7;
+    --sky-soft: #e8f5fe;
+
+    /* Subtle Elevation & Motion */
+    --shadow-card: 0 4px 18px -6px rgba(21, 40, 80, 0.05);
+    --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --surface-canvas: #0b1324;
+    --surface-card: #111d36;
+    --surface-sand: #182744;
+    --surface-sand-hover: #213458;
+    --surface-input: #16233e;
+
+    --border-card: rgba(201, 162, 95, 0.22);
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(201, 162, 95, 0.34);
+    --border-sand: rgba(201, 162, 95, 0.28);
+
+    --ink-primary: #f1f5fb;
+    --ink-secondary: #a0b1cc;
+    --ink-muted: #7082a1;
+
+    --emerald-soft: rgba(15, 157, 117, 0.16);
+    --amber-soft: rgba(201, 130, 30, 0.16);
+    --reconnecting-soft: rgba(201, 162, 95, 0.16);
+    --crimson-soft: rgba(217, 35, 35, 0.16);
+    --sky-soft: rgba(2, 132, 199, 0.16);
+    --gold-soft: rgba(201, 162, 95, 0.18);
+
+    --shadow-card: 0 8px 24px -8px rgba(0, 0, 0, 0.45);
+  }
+
+  html,
+  body {
+    overflow-x: clip;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: rgba(201, 162, 95, 0.28);
+    color: var(--ink-primary);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .ll-input {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-strong);
+    background-color: var(--surface-input);
+    padding: 0.55rem 0.85rem;
+    font-size: 0.875rem;
+    color: var(--ink-primary);
+    transition:
+      border-color 150ms var(--ease-out-expo),
+      background-color 150ms var(--ease-out-expo),
+      box-shadow 150ms var(--ease-out-expo);
+  }
+
+  .ll-input:focus {
+    border-color: var(--gold);
+    background-color: var(--surface-card);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(201, 162, 95, 0.18);
+  }
+
+  .ll-label {
+    display: block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-secondary);
+  }
+
+  .animate-filter-row {
+    animation: fadeSlideIn 240ms var(--ease-out-expo) both;
+  }
+
+  .animate-carousel-next {
+    animation: carouselSlideNext 240ms var(--ease-out-expo) both;
+  }
+
+  .animate-carousel-prev {
+    animation: carouselSlidePrev 240ms var(--ease-out-expo) both;
+  }
+
+  .animate-carousel-stage {
+    animation: carouselStageIn 260ms var(--ease-out-expo) both;
+  }
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes carouselSlideNext {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes carouselSlidePrev {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes carouselStageIn {
+  from {
+    opacity: 0.35;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes carouselProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes surfaceEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes drawerSlideInRight {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes popoverEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes charBreath {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.92;
+  }
+  8% {
+    transform: translateY(-3.5px);
+    opacity: 1;
+  }
+  20% {
+    transform: translateY(0);
+    opacity: 0.92;
+  }
+}
+
+/* Crisp circular clip-path reveal for View Transitions theme switch */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
